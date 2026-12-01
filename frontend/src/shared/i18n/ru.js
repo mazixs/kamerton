@@ -232,7 +232,7 @@ export default {
   "compare.method": "Два независимых прогона CLI по очереди. Сохраняется оформление самой модели, без внешних RuPunct, ITN, VAD и глоссария.",
   "compare.upload": "Загрузка файла",
   "compare.prepare": "Подготовка аудио и моделей",
-  "compare.recognize": "Распознает {model}",
+  "compare.processing": "{model}: обработка",
   "compare.complete": "Сравнение завершено",
   "compare.passed": "Прошло {value} с",
   "compare.eta": "Для этой модели осталось около {value} с",

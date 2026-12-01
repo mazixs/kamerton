@@ -137,11 +137,12 @@ export function Compare({ active }) {
     if (!available || !file || stopFirst || stopping || request.current) return;
     const controller = new AbortController();
     request.current = controller;
+    const models = [first, second];
     const form = new FormData();
     form.append("file", file, file.name);
     form.append("variant_a", first.id);
     form.append("variant_b", second.id);
-    setProgress({ phase: "upload" });
+    setProgress({ phase: "upload", models });
     setOutcome(null);
     setError(null);
     try {
@@ -149,7 +150,7 @@ export function Compare({ active }) {
         method: "POST", headers: { Accept: COMPARE_STREAM }, body: form, signal: controller.signal,
       });
       const payload = await readComparison(stream, (next) => {
-        if (request.current === controller) setProgress(next);
+        if (request.current === controller) setProgress({ ...next, models });
       }, () => controller.abort());
       if (request.current !== controller) return;
       if (payload.type === "error") {
@@ -234,11 +235,11 @@ export function Compare({ active }) {
           </Button>
         </Layout>
       </form>
-      <ComparisonProgress progress={progress} busy={busy} outcome={outcome} error={error} models={[first, second]} summary={stage} cancel={cancel} t={t} lang={lang} />
+      <ComparisonProgress progress={progress} busy={busy} outcome={outcome} error={error} summary={stage} cancel={cancel} t={t} lang={lang} />
       <Layout id="compare-results" variant="panelgrid">
         {outcome?.payload.results.map((result, index) => (
           <ComparisonResult key={result.variant} result={result} change={outcome.changes?.[index]} index={index}
-            title={heads.find((head) => head.id === result.variant)?.title || result.variant} t={t} active={active} />
+            title={progress?.models.find((head) => head.id === result.variant)?.title || result.variant} t={t} active={active} />
         ))}
       </Layout>
       <Paragraph id="compare-time-note" variant="help" hidden={!outcome}>{t("compare.timing")}</Paragraph>
@@ -246,12 +247,13 @@ export function Compare({ active }) {
   );
 }
 
-function ComparisonProgress({ progress, busy, outcome, error, models, summary, cancel, t, lang }) {
+function ComparisonProgress({ progress, busy, outcome, error, summary, cancel, t, lang }) {
+  const [first, second] = progress?.models || [];
   const steps = [
     t("compare.upload"),
     t("compare.prepare"),
-    models[0]?.title || t("compare.first"),
-    models[1]?.title || t("compare.second"),
+    first?.title || t("compare.first"),
+    second?.title || t("compare.second"),
   ];
   const modelIndex = error?.modelIndex ?? progress?.model_index;
   const current = [0, 1].includes(modelIndex) ? modelIndex + 2 : progress?.phase === "preparing" ? 1 : 0;
@@ -265,10 +267,11 @@ function ComparisonProgress({ progress, busy, outcome, error, models, summary, c
     Number.isFinite(elapsed) && t("compare.passed", {
       value: new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(elapsed),
     }),
-    busy && Number.isFinite(progress?.eta_seconds) && t("compare.eta", { value: Math.ceil(progress.eta_seconds) }),
+    busy && Number.isFinite(progress?.eta_seconds) && progress.eta_seconds > 0 &&
+      t("compare.eta", { value: Math.ceil(progress.eta_seconds) }),
   ].filter(Boolean);
   const stage = outcome ? t("compare.complete")
-    : busy && current > 1 ? t("compare.recognize", { model: steps[current] })
+    : busy && current > 1 ? t("compare.processing", { model: steps[current] })
       : busy ? steps[current] : "";
   return (
     <div className="compare-progress" hidden={!progress && !error && !outcome}>

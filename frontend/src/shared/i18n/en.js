@@ -232,7 +232,7 @@ export default {
   "compare.method": "Two independent CLI runs, one after the other. Native formatting is preserved; external punctuation (RuPunct), ITN, VAD and glossary hints are not used.",
   "compare.upload": "Uploading audio",
   "compare.prepare": "Preparing audio and models",
-  "compare.recognize": "Transcribing with {model}",
+  "compare.processing": "Processing with {model}",
   "compare.complete": "Comparison complete",
   "compare.passed": "Elapsed: {value} s",
   "compare.eta": "This model: about {value} s left",

@@ -630,7 +630,7 @@ async def test_compare_switch_without_engine_restart_in_chrome(chrome_page, live
     async with page.expect_request(lambda r: r.url.endswith("/api/compare")) as compare_request:
         await page.locator("#btn-compare").click()
     assert (await compare_request.value).headers["accept"] == "application/x-ndjson"
-    await expect(page.locator("#compare-stage")).to_contain_text("Transcribing with")
+    await expect(page.locator("#compare-stage")).to_contain_text("Processing with")
     await expect(page.locator("#compare-results .panel")).to_have_count(2)
     await expect(page.locator("#compare-stage")).to_have_text("Comparison complete")
     for width in (320, 390, 1440):
@@ -659,9 +659,14 @@ async def test_compare_switch_without_engine_restart_in_chrome(chrome_page, live
     await section("compare")
     await page.locator("#btn-compare").click()
     await wait_for(record.exists)
+    await page.route("**/api/models?*", lambda route: route.fulfill(json={"heads": [
+        {"id": "rnnt", "runtime": "gigastt", "downloaded": True, "title": "New catalog title A"},
+        {"id": "e2e_rnnt", "runtime": "gigastt", "downloaded": True, "title": "New catalog title B"},
+    ]}))
     await section("journal")
     await section("compare")
-    await expect(page.locator("#compare-stage")).to_contain_text("Transcribing with")
+    await expect(page.locator("#model-a option").first).to_have_text("New catalog title A")
+    await expect(page.locator("#compare-stage")).to_contain_text("Processing with GigaAM v3")
     await section("settings")
     await toggle.uncheck()
     await expect(toggle).not_to_be_checked()
