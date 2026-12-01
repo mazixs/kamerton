@@ -12,6 +12,22 @@ at `/api/openapi.json` (`info.version`) read it from there.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-01
+
+### English
+
+- Model comparison reports upload, preparation and each model's progress before returning both transcripts or an error. Historical timings provide an estimate when there have been enough comparable runs. The comparison screen shows when the live engine must be stopped before a run.
+- Owner sign-in can persist on a trusted device. If a proxy loses a key revocation response, the console checks the key's current status.
+- Dictation history opens the full transcript with the model and settings used for that run. The journal groups events by date, displays their details, and has a separate view for engine diagnostics.
+- Added experimental pyannote 3.0 with TitaNet Small speaker diarization to the extended image for Parakeet, Nemotron ASR and T-one.
+
+### Русский
+
+- Сравнение показывает отправку файла, подготовку и обработку каждой модели, затем выводит обе расшифровки или ошибку. Оценка времени появляется после достаточного числа сопоставимых запусков. Если для выбранной пары нужно остановить рабочий движок, консоль предупреждает до отправки файла.
+- На личном устройстве можно запомнить вход владельца. Если прокси потерял ответ при отзыве ключа, консоль проверяет его состояние на сервере.
+- В истории диктовки открывается полная расшифровка с моделью и настройками конкретного запуска. Журнал группирует события по дате, показывает подробности и выводит диагностику движка отдельным экраном.
+- В расширенном образе для Parakeet, Nemotron ASR и T-one появился экспериментальный диаризатор pyannote 3.0 с TitaNet Small.
+
 ## [1.7.1] - 2026-11-27
 
 - Fixed the language switch contrast on the sign-in page and unified its selected state with the console.
