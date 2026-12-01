@@ -19,8 +19,10 @@ async def test_api_picker_and_journal_filters_in_webkit(live_client):
         page.on("pageerror", lambda error: errors.append(str(error)))
         await page.route("**/v1/models", lambda route: route.fulfill(json={"data": [{"id": "gigaam-v3-rnnt"}]}))
         await page.route("**/api/journal", lambda route: route.fulfill(json={"events": [
-            {"at": now.isoformat(), "category": "deploy", "level": "info", "code": "deploy.ready", "params": {"variant": "rnnt"}},
-            {"at": (now - timedelta(hours=2)).isoformat(), "category": "engine", "level": "error", "code": "watchdog.failed", "params": {"variant": "rnnt", "attempt": 1}},
+            {"id": "download", "at": now.isoformat(), "category": "deploy", "level": "info",
+             "code": "deploy.downloading", "params": {"variant": "rnnt"}},
+            {"id": "watchdog", "at": (now - timedelta(hours=2)).isoformat(), "category": "engine",
+             "level": "error", "code": "watchdog.failed", "params": {"variant": "rnnt", "attempt": 1}},
         ]}))
         try:
             await page.goto(str(live_client.base_url) + "/#api")
@@ -42,17 +44,19 @@ async def test_api_picker_and_journal_filters_in_webkit(live_client):
             assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
             await page.locator("#mobile-nav").select_option("journal")
-            filters = page.locator('[data-layout~="filters"]')
-            await pw.expect(filters).to_have_css("display", "flex")
-            await pw.expect(filters).to_have_css("flex-direction", "row")
+            filters = page.locator(".journal-filters")
+            await pw.expect(filters).to_have_css("display", "grid")
+            category, level = [await page.locator("#journal-" + field).bounding_box()
+                               for field in ("category", "level")]
+            assert abs(category["y"] - level["y"]) <= 1
             rows = page.locator("#journal-events li")
             await pw.expect(rows).to_have_count(2)
             await page.locator("#journal-level").select_option("error")
             await pw.expect(rows).to_have_count(1)
-            await pw.expect(rows).to_contain_text("Could not restart rnnt")
+            await pw.expect(rows).to_contain_text("Could not restart GigaAM v3 RNN-T")
             await page.locator("#journal-period").select_option("hour")
             await pw.expect(page.locator("#journal-note")).to_contain_text("No events")
-            await page.locator("#tech-logs summary").tap()
+            await page.get_by_role("button", name="Technical logs").tap()
             bus.publish_log("Synthetic diagnostic line")
             await pw.expect(page.locator("#logs")).to_contain_text("Synthetic diagnostic line")
             assert not errors, errors
