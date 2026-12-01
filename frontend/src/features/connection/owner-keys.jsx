@@ -202,7 +202,8 @@ export function OwnerKeys({ api, active, page, lang, t, loggingOut }) {
               <strong>{row.name}</strong>
               <Button type="button" variant="ghost" aria-label={t("keys.revokeNamed", { name: row.name })} onClick={() => {
                 setRevokeError(false);
-                setSelected(row);
+                // Reopen the same key even when the previous native close event is still queued.
+                setSelected({ ...row });
               }}>{t("keys.revoke")}</Button>
             </Layout>
             <code>ID: {row.id}</code>
