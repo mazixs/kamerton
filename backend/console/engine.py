@@ -162,10 +162,13 @@ class EngineProcess:
         settings: Settings,
         on_log: Callable[[str], None] | None = None,
         on_exit: Callable[[int], None] | None = None,
+        *,
+        comparison_dir: Path | None = None,
     ) -> None:
         self.settings = settings
         self.on_log = on_log or (lambda line: None)
         self.on_exit = on_exit or (lambda code: None)
+        self._comparison_dir = comparison_dir
         self.config: EngineConfig | None = None
         self._alternate_port: int | None = None
         self._process: asyncio.subprocess.Process | None = None
@@ -213,6 +216,12 @@ class EngineProcess:
             env = {name: os.environ[name] for name in names if name in os.environ}
             env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
             env["PARAKEET_DEVICE"] = "cpu"
+            if self._comparison_dir is not None:
+                # Временные файлы удаляет сравнение даже после аварийной остановки движка.
+                for name in ("TMP", "TEMP", "TMPDIR"):
+                    env[name] = str(self._comparison_dir)
+                if HEADS[cfg.variant].runtime == "gigaam_v4":
+                    env["KAMERTON_COMPARISON"] = "1"
         self.settings.model_dir.mkdir(parents=True, exist_ok=True)
         self.settings.hotwords_path.parent.mkdir(parents=True, exist_ok=True)
 

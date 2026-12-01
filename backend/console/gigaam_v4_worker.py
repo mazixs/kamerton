@@ -1,6 +1,7 @@
 """Изолированный CPU-процесс для GigaAM v4 и Multilingual v2 с весами safetensors."""
 
 import hashlib
+import os
 import sys
 import wave
 from pathlib import Path
@@ -8,6 +9,7 @@ from types import ModuleType
 
 import uvicorn
 
+from .audio_decode import MAX_AUDIO_SECONDS, comparison_audio_limit
 from .catalog import HEADS
 from .downloader import matches_asset
 from .errors import ApiError
@@ -76,7 +78,10 @@ def main() -> None:
     port, directory, threads, max_upload_mb, *variant_args = sys.argv[1:]
     variant, = variant_args or [GIGAAM_V4]
     settings = Settings(_env_file=None, max_upload_mb=int(max_upload_mb))
-    worker = create_worker(GigaAM(Path(directory), int(threads), variant), settings)
+    max_seconds = comparison_audio_limit(variant) if os.getenv("KAMERTON_COMPARISON") == "1" else None
+    worker = create_worker(
+        GigaAM(Path(directory), int(threads), variant), settings, max_audio_seconds=max_seconds or MAX_AUDIO_SECONDS,
+    )
     uvicorn.run(worker, host="127.0.0.1", port=int(port), access_log=False, timeout_graceful_shutdown=2)
 
 

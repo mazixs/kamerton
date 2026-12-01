@@ -57,7 +57,7 @@ async def test_worker_selects_requested_diarizer_and_preserves_overlapping_inter
         return timeline
 
     monkeypatch.setattr("console.parakeet_worker.diarize_pyannote", pyannote)
-    monkeypatch.setattr("console.parakeet_worker.decode_audio", lambda *_: 1.5)
+    monkeypatch.setattr("console.parakeet_worker.decode_audio", lambda *_, **__: 1.5)
     monkeypatch.setattr("console.parakeet_worker.has_sherpa_diarization", lambda: True)
     monkeypatch.setattr("console.parakeet_worker.weights_present", lambda *_: True)
     transport = httpx.ASGITransport(app=create_worker(Engine(), Settings(_env_file=None)))

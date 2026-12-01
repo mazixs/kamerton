@@ -15,7 +15,7 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
-from .audio_decode import RATE, decode_audio
+from .audio_decode import MAX_AUDIO_SECONDS, RATE, decode_audio
 from .catalog import head_directory
 from .diarization import DEFAULT_DIARIZER, diarize_pyannote, has_sherpa_diarization, requested_diarizer, weights_present
 from .engine import wait_uninterrupted
@@ -243,7 +243,9 @@ class SpeechEngine(Protocol):
     def recognize(self, wav: Path, language: str) -> dict: ...
 
 
-def create_worker(engine: SpeechEngine, settings: Settings) -> FastAPI:
+def create_worker(
+    engine: SpeechEngine, settings: Settings, *, max_audio_seconds: int = MAX_AUDIO_SECONDS,
+) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.add_exception_handler(ApiError, api_error_handler)
@@ -291,7 +293,7 @@ def create_worker(engine: SpeechEngine, settings: Settings) -> FastAPI:
                     with source.open("wb") as buffer:
                         shutil.copyfileobj(upload.file, buffer, length=1024 * 1024)
                     report("decoding")
-                    duration = decode_audio(source, wav)
+                    duration = decode_audio(source, wav, max_seconds=max_audio_seconds)
                     try:
                         report("recognizing")
                         result = engine.recognize(wav, language) if duration else {"text": ""}

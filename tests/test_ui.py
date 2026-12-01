@@ -687,11 +687,11 @@ async def test_compare_requires_explicit_stop_for_mixed_models(chrome_page, live
     await page.add_init_script("localStorage.setItem('stt_console_key', 'ui-compare-test')")
     await page.route("**/api/models?*", lambda route: route.fulfill(json={"heads": [
         {"id": "rnnt", "runtime": "gigastt", "downloaded": True, "title": "GigaAM v3 RNN-T"},
-        {"id": "gigaam_v4_rnnt", "runtime": "gigaam_v4", "downloaded": True, "title": "GigaAM v4 RNN-T"},
+        {"id": "gigaam_v4_rnnt", "runtime": "gigaam_v4", "downloaded": True, "title": "GigaAM v4 RNN-T", "comparison_max_seconds": 7200},
     ]}))
     await page.goto(str(live_client.base_url) + "/#compare")
     await expect(page.locator("#compare-stop")).to_be_visible()
-    await expect(page.get_by_text("This pair can compare recordings up to 30 minutes long.")).to_be_visible()
+    await expect(page.get_by_text("This pair can compare recordings up to 120 minutes long.")).to_be_visible()
     await page.locator("#compare-file").set_input_files({"name": "comparison.wav", "mimeType": "audio/wav", "buffer": wav_bytes()})
     await expect(page.locator("#btn-compare")).to_be_disabled()
     await page.locator("#compare-stop").click()

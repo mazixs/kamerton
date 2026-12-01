@@ -89,6 +89,30 @@ def test_gigaam_v4_splits_only_long_audio(monkeypatch, tmp_path: Path, seconds, 
         assert result == {"text": "Камертон.", "words": [{"word": "Камертон", "start": 0.2, "end": 0.7}]}
 
 
+@pytest.mark.parametrize(("variant", "comparison", "limit"), [
+    (GIGAAM_V4, True, 7200),
+    (GIGAAM_V4_CTC, True, 7200),
+    (GIGAAM_V4, False, 1800),
+    (GIGAAM_MULTILINGUAL_V2, True, 1800),
+])
+def test_gigaam_worker_extends_the_decode_limit_only_for_v4_comparisons(monkeypatch, variant, comparison, limit):
+    observed = []
+    monkeypatch.setattr(gigaam_v4_worker.sys, "argv", ["worker", "9901", "models", "1", "150", variant])
+    monkeypatch.setattr(gigaam_v4_worker, "GigaAM", lambda *_: object())
+    monkeypatch.setattr(gigaam_v4_worker.uvicorn, "run", lambda *_, **__: None)
+    if comparison:
+        monkeypatch.setenv("KAMERTON_COMPARISON", "1")
+    else:
+        monkeypatch.delenv("KAMERTON_COMPARISON", raising=False)
+
+    def create_worker(engine, settings, *, max_audio_seconds):
+        observed.append(max_audio_seconds)
+
+    monkeypatch.setattr(gigaam_v4_worker, "create_worker", create_worker)
+    gigaam_v4_worker.main()
+    assert observed == [limit]
+
+
 @pytest.mark.parametrize(("language", "seconds"), [("kk", 5), ("auto", 31)])
 def test_multilingual_passes_language_to_short_and_long_inference(monkeypatch, tmp_path, language, seconds):
     calls = []

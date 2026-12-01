@@ -410,26 +410,34 @@ async def test_compare_stream_retains_preflight_status_and_reports_late_error(cl
     assert not any(private in response.text + caplog.text + str(failure) for private in (KEY, FILE, "private-transcript"))
 
 
-async def test_compare_rejects_long_audio_before_starting_the_second_worker(client_stopped, monkeypatch):
+@pytest.mark.parametrize(("seconds", "complete"), [(3028.3299375, True), (7201, False)])
+async def test_compare_applies_the_v4_limit_to_the_full_recording(client_stopped, monkeypatch, seconds, complete):
     settings = await enable(client_stopped)
     install(settings, "rnnt")
     monkeypatch.setattr(compare, "runtime_available", lambda *_: True)
     monkeypatch.setattr(compare, "is_downloaded", lambda *_: True)
 
     async def long_recording(*_):
-        return {"variant": "rnnt", "text": "first result", "elapsed": 0.1}, 3028.3299375
+        return {"variant": "rnnt", "text": "first result", "elapsed": 0.1}, seconds
 
-    async def unexpected_worker(*_):
-        pytest.fail("The second worker cannot accept a recording longer than 30 minutes")
+    async def recognize_v4(settings, audio, variant):
+        assert complete
+        assert audio.read_bytes() == AUDIO
+        return {"variant": variant, "text": "second result", "elapsed": 0.1}, seconds
 
     monkeypatch.setattr(compare, "_run_head", long_recording)
-    monkeypatch.setattr(compare, "_compare_alternate", unexpected_worker)
+    monkeypatch.setattr(compare, "_compare_alternate", recognize_v4)
     response = await submit(client_stopped, b="gigaam_v4_rnnt", headers=STREAM_AUTH)
     assert response.status_code == 200
     terminal = json.loads(response.text.splitlines()[-1])
-    assert terminal["type"] == "error" and terminal["status"] == 413
-    assert terminal["variant"] == "gigaam_v4_rnnt"
-    assert terminal["error"]["code"] == "audio_too_long" and "30" in terminal["error"]["message"]
+    if complete:
+        assert terminal["type"] == "result"
+        assert terminal["audio_seconds"] == seconds
+        assert [result["text"] for result in terminal["results"]] == ["first result", "second result"]
+    else:
+        assert terminal["type"] == "error" and terminal["status"] == 413
+        assert terminal["variant"] == "gigaam_v4_rnnt"
+        assert terminal["error"]["code"] == "audio_too_long" and "120" in terminal["error"]["message"]
 
 
 async def test_compare_stream_disconnect_reaps_current_model_before_releasing_slot(live_client, fake_cli, children):

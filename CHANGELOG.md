@@ -12,6 +12,18 @@ at `/api/openapi.json` (`info.version`) read it from there.
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-01
+
+### English
+
+- GigaAM v4 RNN-T and CTC can compare recordings up to 120 minutes long. The upload field shows the selected pair's duration limit.
+- The model comparison stop dialog labels the cancel action correctly.
+
+### Русский
+
+- Сравнение с GigaAM v4 RNN-T и CTC обрабатывает записи до 120 минут. Поле загрузки показывает предел выбранной пары.
+- В диалоге остановки рабочего движка исправлена подпись кнопки отмены.
+
 ## [1.8.0] - 2026-12-01
 
 ### English
