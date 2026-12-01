@@ -17,6 +17,13 @@ from .errors import ApiError
 HASHER = PasswordHasher(type=Type.ID)
 IDLE_SECONDS = 30 * 60
 ABSOLUTE_SECONDS = 12 * 3600
+REMEMBERED_IDLE_SECONDS = 7 * 86400
+REMEMBERED_ABSOLUTE_SECONDS = 30 * 86400
+SESSION_EXPIRY = (
+    "touched>CASE remembered WHEN 1 THEN ? ELSE ? END "
+    "AND created>CASE remembered WHEN 1 THEN ? ELSE ? END"
+)
+REMEMBERED_COLUMN = "remembered INTEGER NOT NULL DEFAULT 0 CHECK(remembered IN (0,1))"
 ATTEMPT_WINDOW = 60
 ATTEMPT_LIMIT = 5
 MAX_ATTEMPTS = 4096
@@ -24,7 +31,7 @@ SCHEMA = (
     "CREATE TABLE owner (id INTEGER PRIMARY KEY CHECK(id=1), username TEXT NOT NULL, "
     "password_hash TEXT NOT NULL, legacy_imported INTEGER NOT NULL CHECK(legacy_imported IN (0,1)))",
     "CREATE TABLE sessions (digest BLOB PRIMARY KEY NOT NULL, csrf TEXT NOT NULL, "
-    "created REAL NOT NULL, touched REAL NOT NULL, owner_id INTEGER NOT NULL DEFAULT 1 "
+    f"created REAL NOT NULL, touched REAL NOT NULL, {REMEMBERED_COLUMN}, owner_id INTEGER NOT NULL DEFAULT 1 "
     "REFERENCES owner(id) ON DELETE CASCADE)",
     "CREATE TABLE client_keys (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, "
     "digest BLOB NOT NULL UNIQUE, created_at TEXT NOT NULL, revoked_at TEXT, "
@@ -42,6 +49,11 @@ def digest(token: str) -> bytes:
 
 def timestamp() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def session_cutoffs(now: float) -> tuple[float, float, float, float]:
+    return (now - REMEMBERED_IDLE_SECONDS, now - IDLE_SECONDS,
+            now - REMEMBERED_ABSOLUTE_SECONDS, now - ABSOLUTE_SECONDS)
 
 
 def unavailable() -> ApiError:
@@ -99,6 +111,9 @@ class OwnerStore:
                           "SELECT digest, csrf, created, touched, owner_id FROM sessions",
                           "SELECT id, client, ts FROM attempts"):
                 db.execute(query + " LIMIT 0")
+            # Additive: old sessions retain their limits, and the previous release can still open the database.
+            if not any(row["name"] == "remembered" for row in db.execute("PRAGMA table_info(sessions)")):
+                db.execute("ALTER TABLE sessions ADD COLUMN " + REMEMBERED_COLUMN)
 
     def guard_local(self, *, rollback: bool, key: str):
         try:
@@ -123,7 +138,7 @@ class OwnerStore:
             db.execute("DELETE FROM sessions")
             db.execute("DELETE FROM attempts")
 
-    def login(self, client: str, username: str, password: str):
+    def login(self, client: str, username: str, password: str, remembered: bool = False):
         with self.connection(write=True) as db:
             now = time.time()
             db.execute("DELETE FROM attempts WHERE ts<=?", (now - ATTEMPT_WINDOW,))
@@ -146,12 +161,11 @@ class OwnerStore:
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         with self.connection(write=True) as db:
             now = time.time()
-            db.execute("DELETE FROM sessions WHERE touched<=? OR created<=?",
-                       (now - IDLE_SECONDS, now - ABSOLUTE_SECONDS))
+            db.execute(f"DELETE FROM sessions WHERE NOT ({SESSION_EXPIRY})", session_cutoffs(now))
             # Reset мог сменить пароль, пока Argon2 выполнялся без блокировки БД.
-            if not db.execute("INSERT INTO sessions(digest,csrf,created,touched) "
-                              "SELECT ?,?,?,? FROM owner WHERE id=1 AND password_hash=?",
-                              (digest(token), csrf, now, now, row[1])).rowcount:
+            if not db.execute("INSERT INTO sessions(digest,csrf,created,touched,remembered) "
+                              "SELECT ?,?,?,?,? FROM owner WHERE id=1 AND password_hash=?",
+                              (digest(token), csrf, now, now, remembered, row[1])).rowcount:
                 return None
             db.execute("DELETE FROM attempts WHERE id=? AND client=?", (attempt, client))
         return token, csrf
@@ -161,8 +175,8 @@ class OwnerStore:
             return None
         with self.connection(write=touch) as db:
             now = time.time()
-            where = " WHERE digest=? AND touched>? AND created>? AND owner_id IN (SELECT id FROM owner WHERE id=1)"
-            args = (digest(token), now - IDLE_SECONDS, now - ABSOLUTE_SECONDS)
+            where = f" WHERE digest=? AND {SESSION_EXPIRY} AND owner_id IN (SELECT id FROM owner WHERE id=1)"
+            args = (digest(token), *session_cutoffs(now))
             if touch:
                 row = db.execute("UPDATE sessions SET touched=?" + where + " RETURNING csrf", (now, *args)).fetchone()
             else:
