@@ -193,6 +193,7 @@ export function Compare({ active }) {
           {engine?.running && activeModel && <span>{activeModel}</span>}
         </div>
         <p role="status" id="compare-availability">{(!status && statusError?.message) || t(message)}</p>
+        {enabled && alternate && <p className="help">{t("compare.alternateDuration")}</p>}
         <a className="textlink" href="#settings" id="compare-settings-link" hidden={!status || enabled}>{t("page.settings")}</a>
         <a className="textlink" href="#models" id="compare-models" hidden={message !== "compare.weights"}>{t("page.models")}</a>
         {message === "compare.catalogError" && <Button type="button" variant="outline" onClick={loadHeads}>{t("head.retry")}</Button>}
@@ -207,7 +208,7 @@ export function Compare({ active }) {
           <Heading level={2} id="compare-stop-title">{t("compare.stopTitle")}</Heading>
           <p id="compare-stop-note">{t("compare.stopNote")}</p>
           <form method="dialog" className="compare-stop-actions">
-            <Button type="submit" variant="outline" autoFocus>{t("keys.cancel")}</Button>
+            <Button type="submit" variant="outline" autoFocus>{t("compare.stopCancel")}</Button>
             <Button type="submit" variant="destructive" onClick={stop}>{t("btn.stop")}</Button>
           </form>
         </dialog>, document.body,

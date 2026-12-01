@@ -410,6 +410,28 @@ async def test_compare_stream_retains_preflight_status_and_reports_late_error(cl
     assert not any(private in response.text + caplog.text + str(failure) for private in (KEY, FILE, "private-transcript"))
 
 
+async def test_compare_rejects_long_audio_before_starting_the_second_worker(client_stopped, monkeypatch):
+    settings = await enable(client_stopped)
+    install(settings, "rnnt")
+    monkeypatch.setattr(compare, "runtime_available", lambda *_: True)
+    monkeypatch.setattr(compare, "is_downloaded", lambda *_: True)
+
+    async def long_recording(*_):
+        return {"variant": "rnnt", "text": "first result", "elapsed": 0.1}, 3028.3299375
+
+    async def unexpected_worker(*_):
+        pytest.fail("The second worker cannot accept a recording longer than 30 minutes")
+
+    monkeypatch.setattr(compare, "_run_head", long_recording)
+    monkeypatch.setattr(compare, "_compare_alternate", unexpected_worker)
+    response = await submit(client_stopped, b="gigaam_v4_rnnt", headers=STREAM_AUTH)
+    assert response.status_code == 200
+    terminal = json.loads(response.text.splitlines()[-1])
+    assert terminal["type"] == "error" and terminal["status"] == 413
+    assert terminal["variant"] == "gigaam_v4_rnnt"
+    assert terminal["error"]["code"] == "audio_too_long" and "30" in terminal["error"]["message"]
+
+
 async def test_compare_stream_disconnect_reaps_current_model_before_releasing_slot(live_client, fake_cli, children):
     settings = await enable(live_client)
     install(settings, "rnnt", "e2e_rnnt")

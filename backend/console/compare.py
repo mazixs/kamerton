@@ -26,7 +26,7 @@ from starlette.datastructures import FormData, UploadFile
 from starlette.exceptions import HTTPException
 from starlette.types import Message, Receive, Scope, Send
 
-from .audio_decode import decode_audio
+from .audio_decode import MAX_AUDIO_SECONDS, decode_audio
 from .auth import require_api_key
 from .catalog import HEADS, head_directory, is_downloaded
 from .engine import (
@@ -258,6 +258,12 @@ async def _compare_alternate(
             if response.status_code == 400:
                 raise ApiError(400, "Движок не смог прочитать аудиофайл.", "invalid_audio")
             if response.status_code == 413:
+                try:
+                    error = response.json().get("error")
+                except (ValueError, AttributeError):
+                    error = None
+                if isinstance(error, dict) and error.get("code") == "audio_too_long":
+                    raise _alternate_duration_limit()
                 raise ApiError(413, "Файл превышает лимит движка.", "compare_audio_limit")
             response.raise_for_status()
             body = response.json()
@@ -272,6 +278,11 @@ async def _compare_alternate(
                 await wait_uninterrupted(spawn)
         finally:
             await process.stop(timeout=3)
+
+
+def _alternate_duration_limit() -> ApiError:
+    return ApiError(413, f"Длительность записи превышает {MAX_AUDIO_SECONDS // 60} минут. Выберите более короткий фрагмент.",
+                    "audio_too_long")
 
 
 async def _run_comparison(
@@ -295,6 +306,8 @@ async def _run_comparison(
                 )))
                 for index, variant in enumerate((a, b)):
                     progress.running(index, variant, metrics.estimate_comparison(variant, audio_seconds or estimated_seconds))
+                    if HEADS[variant].runtime != "gigastt" and audio_seconds is not None and audio_seconds > MAX_AUDIO_SECONDS:
+                        raise _alternate_duration_limit()
                     LOGGER.info("comparison model started variant=%s index=%d", variant, index)
                     if HEADS[variant].runtime != "gigastt":
                         result, duration = await _compare_alternate(settings, audio, variant)
