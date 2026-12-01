@@ -16,7 +16,7 @@ async def test_wer_report_is_readable_and_sorts_models(live_client, engine):
         try:
             page = await browser.new_page(viewport={"width": 390, "height": 850})
             await page.goto(str(live_client.base_url) + "/#compare")
-            await page.get_by_role("link", name="Open WER benchmarks").click()
+            await page.locator("#mobile-nav").select_option("benchmarks")
 
             await pw.expect(page.get_by_role("heading", name="WER benchmarks", level=1)).to_be_visible()
             await pw.expect(page.locator('[data-type="brand-caption"]:visible')).to_have_text("ASR Console")

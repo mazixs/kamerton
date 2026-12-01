@@ -170,7 +170,8 @@ class OwnerBoundary:
         async def private_send(message):
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                headers["cache-control"] = "no-store"
+                directives = headers.get("cache-control", "").lower().split(",")
+                headers["cache-control"] = "no-store, no-transform" if "no-transform" in map(str.strip, directives) else "no-store"
                 headers["referrer-policy"] = "same-origin"
             await send(message)
 

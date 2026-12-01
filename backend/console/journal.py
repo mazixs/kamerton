@@ -33,18 +33,27 @@ _EVENTS = {
     "watchdog.restarting": ("engine", "warning", ("variant", "attempt")),
     "watchdog.ready": ("engine", "info", ("variant", "attempt")),
     "watchdog.failed": ("engine", "error", ("variant", "attempt")),
+    "compare.started": ("compare", "info", ("variant_a", "variant_b")),
+    "compare.done": ("compare", "info", ("variant_a", "variant_b", "elapsed_ms")),
+    "compare.failed": ("compare", "error", ("variant_a", "variant_b", "variant", "elapsed_ms", "reason")),
+    "compare.cancelled": ("compare", "warning", ("variant_a", "variant_b", "variant", "elapsed_ms")),
 }
 _DOWNLOAD_KINDS = {"network", "checksum", "disk", "interrupted", "other"}
+_COMPARE_REASONS = {"compare_timeout", "compare_engine_error", "invalid_audio", "compare_audio_limit", "audio_too_long"}
 
 
 def _safe_value(name: str, value: object) -> str | int | None:
-    if name in ("variant", "failed", "running"):
+    if name in ("variant", "variant_a", "variant_b", "failed", "running"):
         return value if type(value) is str and value in HEADS else None
     if name == "kind":
         # Движок может вернуть неизвестный kind: не пропускаем произвольную строку.
         return value if type(value) is str and value in _DOWNLOAD_KINDS else "other"
     if name in ("attempt", "attempts"):
         return value if type(value) is int and value > 0 else None
+    if name == "elapsed_ms":
+        return value if type(value) is int and value >= 0 else None
+    if name == "reason":
+        return value if type(value) is str and value in _COMPARE_REASONS else "other"
     return None
 
 

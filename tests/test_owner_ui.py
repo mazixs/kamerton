@@ -408,8 +408,8 @@ async def test_aborted_csrf_refresh_never_replays(owner_ui, live_client, monkeyp
         await page.locator("#btn-compare").click()
         await asyncio.wait_for(started.wait(), timeout=5)
         async with page.expect_event("requestfailed", predicate=lambda request: request.url.endswith("/auth/session")):
-            await page.locator('#railnav a[href="#status"]').click()
-            await expect(page.locator("#heading")).to_have_text("Service status")
+            await page.get_by_role("button", name="Cancel comparison").click()
+            await expect(page.locator("#compare-stage")).to_have_text("Comparison canceled.")
     finally:
         release.set()
     assert len(requests_to(config, "/api/compare", "POST")) == 1

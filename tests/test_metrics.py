@@ -130,3 +130,22 @@ def test_unwritable_metrics_path_does_not_break_a_request(tmp_path):
     (tmp_path / "нет-такого-каталога").write_text("файл вместо каталога", encoding="utf-8")
     metrics.record(1.0, 1.0, "a.wav")  # не должно бросить
     assert metrics.snapshot()["total_files"] == 1
+
+
+def test_comparison_estimates_use_similar_lengths_and_survive_restart(tmp_path):
+    path = tmp_path / "metrics.json"
+    metrics = Metrics(path)
+    metrics.record_comparison("rnnt", 70, 5)
+    metrics.record_comparison("rnnt", 74, 7)
+    assert metrics.estimate_comparison("rnnt", 73) is None
+    metrics.record_comparison("rnnt", 78, 20)
+    metrics.record_comparison("rnnt", 5, 1)
+    metrics.record_comparison("rnnt", 5, 2)
+    metrics.record_comparison("gigaam_v4_rnnt", 75, 38)
+
+    reopened = Metrics(path)
+    assert reopened.estimate_comparison("rnnt", 73) == 7
+    assert reopened.estimate_comparison("rnnt", 150) is None
+    assert reopened.estimate_comparison("gigaam_v4_rnnt", 73) is None
+    assert reopened.snapshot()["total_files"] == 0
+    assert reopened.snapshot()["recent"] == []

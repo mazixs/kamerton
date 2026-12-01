@@ -71,9 +71,11 @@ Both HTTPS routes support an owner login and separate, revocable API keys for ap
   `API_KEY`. Turning it off prevents new runs without interrupting a run already
   in progress. Deployment and recovery take priority and can interrupt that run.
   Stop the live engine before a comparison involving an additional runtime, or
-  when single-engine mode is enabled. Timing includes engine startup and model
-  loading. In GigaSTT comparisons, external punctuation, ITN, VAD and the glossary
-  are off. Other engines use their own processing.
+  when single-engine mode is enabled. The page shows which model is running and
+  estimates its remaining time after the service has measured comparable recordings.
+  Timing includes engine startup and model loading. In GigaSTT comparisons,
+  external punctuation, ITN, VAD and the glossary are off. Other engines use their
+  own processing.
 
 [Screenshot: two models transcribing the same recording](docs/console-compare.png)
 
@@ -215,7 +217,7 @@ key. Comparison also requires an explicit opt-in.
 | `GET /api/status`, `/api/models`, `/api/glossary` | yes | Data for the web console |
 | `POST /api/deploy`, `/api/stop`, `/api/glossary` | yes | Deploy a head, stop the engine, apply the glossary |
 | `POST /api/test` | yes | One-off recognition with timing and RTF |
-| `POST /api/compare` | yes, mandatory | Compare two downloaded models on one file; off by default |
+| `POST /api/compare` | yes, mandatory | Compare two downloaded models on one file; off by default. `Accept: application/x-ndjson` streams progress and the final outcome |
 | `PUT /api/settings/compare` | yes, mandatory | Save `{"enabled":true}` or `{"enabled":false}` and return the effective value; `GET /api/status` exposes `compare_enabled` |
 | `GET /api/journal` | yes | Structured deployment and engine events |
 | `GET /api/events` | yes | SSE: status, download progress, technical logs |

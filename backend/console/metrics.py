@@ -14,12 +14,16 @@
 """
 
 import json
+import math
 import os
 import time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
+from statistics import median
 from typing import Literal
+
+from .catalog import HEADS
 
 Source = Literal["api", "file", "microphone"]
 WINDOW = 20
@@ -28,6 +32,8 @@ RECENT = 8
 # 0.95*(n-1) при малом n просто указывает на середину. Ниже этого порога честнее
 # ничего не показывать, чем показывать цифру, которая выглядит как статистика.
 MIN_FOR_PERCENTILE = 10
+COMPARE_WINDOW = 32
+COMPARE_MIN_SAMPLES = 3
 
 
 @dataclass(frozen=True)
@@ -62,6 +68,7 @@ class Metrics:
         self._total_files = 0
         self._total_audio = 0.0
         self._total_elapsed = 0.0
+        self._compare: dict[str, deque[tuple[float, float]]] = {}
         self._load()
 
     def record(self, audio_seconds: float | None, elapsed: float, name: str = "", *, source: Source = "api") -> None:
@@ -99,6 +106,19 @@ class Metrics:
             "recent": [sample.to_dict() for sample in self._recent],
         }
 
+    def record_comparison(self, variant: str, duration: float, elapsed: float) -> None:
+        if variant in HEADS and _is_positive_finite(duration) and _is_positive_finite(elapsed):
+            self._compare.setdefault(variant, deque(maxlen=COMPARE_WINDOW)).append((duration, elapsed))
+            self._save()
+
+    def estimate_comparison(self, variant: str, duration: float | None) -> float | None:
+        if duration is None or duration <= 0:
+            return None
+        # У холодного процесса есть фиксированная стоимость загрузки. Сравниваем
+        # близкие по длине записи, чтобы время коротких файлов не искажало оценку.
+        samples = [elapsed for seconds, elapsed in self._compare.get(variant, ()) if 0.8 <= seconds / duration <= 1.25]
+        return median(samples) if len(samples) >= COMPARE_MIN_SAMPLES else None
+
     # ------------------------------------------------------------- сохранение
 
     def _load(self) -> None:
@@ -115,16 +135,26 @@ class Metrics:
         self._total_files = _as_int(raw.get("total_files"))
         self._total_audio = _as_float(raw.get("total_audio_seconds"))
         self._total_elapsed = _as_float(raw.get("total_elapsed_seconds"))
+        comparison = raw.get("comparison_timings")
+        if isinstance(comparison, dict):
+            for variant, samples in comparison.items():
+                if variant in HEADS and isinstance(samples, list):
+                    self._compare[variant] = deque((
+                        (float(pair[0]), float(pair[1])) for pair in samples[-COMPARE_WINDOW:]
+                        if isinstance(pair, list) and len(pair) == 2 and all(map(_is_positive_finite, pair))
+                    ), maxlen=COMPARE_WINDOW)
 
     def _save(self) -> None:
         if self._path is None:
             return
-        payload = {
+        payload: dict[str, object] = {
             "version": 1,
             "total_files": self._total_files,
             "total_audio_seconds": round(self._total_audio, 1),
             "total_elapsed_seconds": round(self._total_elapsed, 1),
         }
+        if self._compare:
+            payload["comparison_timings"] = {variant: list(samples) for variant, samples in self._compare.items()}
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self._path.with_suffix(".json.tmp")
@@ -141,6 +171,11 @@ def _as_int(value: object) -> int:
 
 def _as_float(value: object) -> float:
     return float(value) if isinstance(value, int | float) and value >= 0 else 0.0
+
+
+def _is_positive_finite(value: object) -> bool:
+    # Ограничение также отклоняет огромные целые из поврежденного файла метрик.
+    return type(value) in (int, float) and 0 < value <= 86400 and math.isfinite(value)
 
 
 def _percentile(values: list[float], fraction: float) -> float | None:
