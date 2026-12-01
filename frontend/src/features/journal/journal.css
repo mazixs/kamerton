@@ -1,6 +1,7 @@
 .journal-workspace {display:grid; gap:1rem}
 .journal-workspace [hidden] {display:none}
 .journal-view {display:flex; flex-wrap:wrap; gap:.5rem}
+.journal-view button[aria-pressed=true] {background:var(--ink); border-color:var(--ink); color:var(--paper)}
 .journal-events-panel {padding:0; overflow:clip}
 .journal-filters {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) auto; align-items:end; gap:.8rem; padding:var(--pad)}
 .journal-filters [data-slot="native-select-wrapper"] {inline-size:100%}
@@ -8,11 +9,11 @@
 .journal-filters button[aria-disabled=true] {opacity:.55; cursor:progress}
 #journal-note {margin:0; padding:0 var(--pad) .75rem}
 #journal-note + button {margin:0 var(--pad) .75rem}
-.journal-retention {margin:.75rem 0 0}
+.journal-workspace .journal-retention {display:block; margin:.75rem 0 0}
 .journal-day h2 {padding:.6rem var(--pad); margin:0; background:var(--bg); font-size:.875rem; border-block:1px solid var(--line)}
 .journal-day ol {margin:0; padding:0; list-style:none}
 .journal-day li + li {border-block-start:1px solid var(--line)}
-.journal-day summary {min-block-size:3.75rem; padding:.7rem var(--pad); display:grid; grid-template-columns:7rem 7rem minmax(0,1fr); align-items:center; gap:.75rem; cursor:pointer; list-style:none}
+.journal-day summary {min-block-size:3.75rem; padding:.7rem var(--pad); display:grid; grid-template-columns:6rem 9rem minmax(0,1fr); align-items:center; gap:.75rem; cursor:pointer; list-style:none}
 .journal-day summary::-webkit-details-marker {display:none}
 .journal-day summary:hover,.journal-day details[open] > summary {background:var(--bg)}
 .journal-day summary:focus-visible {outline-offset:-3px}

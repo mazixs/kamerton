@@ -41,7 +41,7 @@ input[type=checkbox] {flex:none; margin:0; inline-size:1.25rem; block-size:1.25r
 [data-layout~="rail"] :focus-visible,.mobile :focus-visible,.rack :focus-visible {outline-color:var(--signal)}
 .lang {display:flex; align-items:center; gap:2px}
 .lang .lang-option {min-block-size:2.5rem; min-inline-size:2rem; padding:.35rem .45rem; background:var(--rail); border-color:transparent; color:var(--signal); font:600 .8125rem var(--mono)}
-.lang .lang-option:enabled:hover {background:var(--display); border-color:var(--edge); color:white}
+.lang .lang-option:enabled:not([aria-checked=true]):hover {background:var(--display); border-color:var(--edge); color:white}
 .lang .lang-option[aria-checked=true] {background:var(--signal); border-color:var(--signal); color:var(--rail)}
 @media (forced-colors: active) {
   .lang .lang-option[aria-checked=true] {border-color:Highlight}
