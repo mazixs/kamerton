@@ -99,8 +99,6 @@ fieldset {min-inline-size:0; margin:0; padding:0; border:0}
   .modelrow {min-block-size:3rem; padding-block:.65rem}
   .modeltitle,.modellang,.modelsize,.modelstate {grid-column:auto}
 }
-.logrow {display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; gap:.85rem; border-block-start:1px solid var(--line); padding-block:.6rem}
-.logrow time {font-size:.875rem; color:var(--sub)}
 .toast:not(:empty) {position:fixed; inset:auto 1rem 1rem auto; max-inline-size:min(26rem,calc(100% - 2rem)); z-index:4; padding:.65rem 1rem; border-radius:.3rem; background:var(--rail); color:white; pointer-events:none}
 @media(min-width:72em){
   .apiwork {grid-template-columns:minmax(0,.9fr) minmax(0,1.25fr)}
@@ -195,10 +193,6 @@ th,td {text-align:start; padding:.5rem; border-bottom:1px solid var(--line); fon
 .name {overflow-wrap:anywhere}
 [data-layout~="filters"] {display:flex; flex-direction:row; flex-wrap:wrap; gap:1rem}
 [data-layout~="filters"] label {min-width:min(100%,10rem)}
-#journal-events {list-style:none; padding:0}
-.logrow {grid-template-columns:minmax(9rem,auto) minmax(0,1fr); max-width:85rem}
-.logmeta {display:block; font-size:.8125rem; color:var(--sub)}
-[data-level=error] .logmeta {color:#922b30}
 #logs,:is(.snippet,[data-layout~="snippet"]) pre {background:var(--display); color:#f3f4f1; padding:1rem; border-radius:.3rem; font:.875rem/1.6 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere}
 #logs {max-height:26rem; min-height:5rem; overflow:auto}
 .apiwork {align-items:start}
@@ -227,7 +221,7 @@ th,td {text-align:start; padding:.5rem; border-bottom:1px solid var(--line); fon
 #compare-models {justify-self:start}
 .transcript,[data-type~="sample"] {white-space:pre-wrap}
 .manual {margin-block:1rem; max-width:60ch}
-@media(max-width:40em){.logrow {grid-template-columns:1fr; gap:.2rem}[data-layout~="face"] {grid-template-columns:1fr}}
+@media(max-width:40em){[data-layout~="face"] {grid-template-columns:1fr}}
 @media(max-width:28em){.mobile {display:grid; grid-template-columns:1fr auto}.mobile select {grid-column:1/-1; width:100%}}
 @media(prefers-reduced-motion:reduce){#meter {display:none}html {scroll-behavior:auto}}
 @media(forced-colors:active){[data-layout~="scope"],.rack,.filepick {border:1px solid CanvasText}.filepick:has(input:focus-visible) {outline-color:Highlight}}
