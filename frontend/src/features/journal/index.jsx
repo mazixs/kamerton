@@ -9,7 +9,7 @@ import "./journal.css";
 
 const initialFilters = { category: "all", level: "all", period: "all" };
 const options = {
-  category: ["all", "deploy", "engine", "compare"],
+  category: ["all", "deploy", "engine"],
   level: ["all", "info", "warning", "error"],
   period: ["all", "hour", "day"],
 };
@@ -101,6 +101,8 @@ export function Journal({ active }) {
     groups.get(day).push(event);
   }
   const modelName = id => id && (heads.find(head => head.id === id)?.title || id);
+  const categories = events?.some(event => event.category === "compare") || filters.category === "compare"
+    ? [...options.category, "compare"] : options.category;
   const count = Array.from(groups.values()).reduce((sum, group) => sum + group.length, 0);
   const note = error ? t("journal.loadFailed") : (loading || !events ? t("state.loading") :
     count ? t("journal.count", { count }) : t("journal.empty"));
@@ -116,7 +118,7 @@ export function Journal({ active }) {
       <section id="journal-events-panel" hidden={view !== "events"} aria-label={t("journal.recent")}>
         <div className="panel journal-events-panel">
           <div className="journal-filters">
-            {Object.entries(options).map(([filter, values]) => (
+            {Object.entries({ ...options, category: categories }).map(([filter, values]) => (
               <Field className="field" key={filter}>
                 <FieldLabel htmlFor={"journal-" + filter}>{t("journal." + filter)}</FieldLabel>
                 <NativeSelect id={"journal-" + filter} value={filters[filter]}

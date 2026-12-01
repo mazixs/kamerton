@@ -23,6 +23,7 @@ async def test_journal_filters_event_details_error_recovery_and_logs(live_client
             await pw.expect(page.locator("#journal-note")).to_contain_text("Could not load events")
             await page.get_by_role("button", name="Refresh", exact=True).click()
             await pw.expect(page.locator("#journal-events summary")).to_have_count(2)
+            await pw.expect(page.locator('#journal-category option[value="compare"]')).to_have_count(0)
             await page.get_by_label("Level", exact=True).select_option("error")
             event = page.locator("#journal-events summary")
             await pw.expect(event).to_have_count(1)
