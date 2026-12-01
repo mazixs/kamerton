@@ -1,4 +1,5 @@
 import asyncio
+import os
 import re
 from pathlib import Path
 
@@ -42,7 +43,16 @@ async def test_dictation_stages_and_local_paged_history(live_client, engine):
                     progress_id = match.group(1).decode()
                     started.set()
                     await finish.wait()
-                    payload.update(cached=True, segments=[{"start": 1.5, "speaker": "speaker_1", "text": "<b>Example</b>"}])
+                    payload.update(
+                        cached=True, diarizer="pyannote-titanet",
+                        metadata={"model": {"id": "parakeet_tdt_06b", "title": "Parakeet TDT 0.6B"}, "settings": {
+                            "diarization": True, "parakeet_max_segment": 25, "secret": "should-not-be-saved",
+                        }},
+                        segments=[
+                            {"start": 1.5, "speaker": "speaker_1", "text": "<b>Example</b>"},
+                            {"start": 3.0, "speaker": "speaker_2", "text": "The transcript keeps going. " * 180 + "End of recording."},
+                        ],
+                    )
                 await route.fulfill(json=payload)
 
             await page.route("**/api/test", transcribe)
@@ -64,7 +74,7 @@ async def test_dictation_stages_and_local_paged_history(live_client, engine):
             finish.set()
             await pw.expect(progress).to_have_text("Result from cache.")
             await pw.expect(page.locator("#latency-work-label")).to_have_text("server response")
-            await pw.expect(page.locator("#result-text .transcript-speaker")).to_have_text("0:01 · Speaker 1")
+            await pw.expect(page.locator("#result-text .transcript-speaker").first).to_have_text("0:01 · Speaker 1")
             await page.evaluate("""Object.defineProperty(navigator, 'clipboard', {
                 value: {writeText: async text => { window.copiedTranscript = text; }}
             })""")
@@ -72,21 +82,48 @@ async def test_dictation_stages_and_local_paged_history(live_client, engine):
             copied = await page.evaluate("window.copiedTranscript")
             assert "0:01 · Speaker 1" in copied and "<b>Example</b>" in copied
 
-            await pw.expect(history.locator("details")).to_have_count(5)
-            await pw.expect(history.locator("details[open]")).to_have_count(0)
-            first = history.locator("details").first
-            await pw.expect(first.locator("summary")).to_contain_text("clip-6.wav")
-            await first.locator("summary").press("Enter")
-            await pw.expect(first.locator(".transcript p")).to_have_text("<b>Example</b>")
-            await pw.expect(first.locator(".transcript b")).to_have_count(0)
+            items = history.locator("li")
+            await pw.expect(items).to_have_count(5)
+            dialog = page.get_by_role("dialog", name="clip-6.wav")
+            await pw.expect(dialog).to_be_hidden()
+            first = items.first.get_by_role("button")
+            await pw.expect(first).to_contain_text("clip-6.wav")
+            await pw.expect(first).to_contain_text("Parakeet TDT 0.6B")
+            assert "should-not-be-saved" not in await page.evaluate("localStorage.getItem('kamerton_dictation_history')")
+            await first.press("Enter")
+            await pw.expect(dialog).to_be_visible()
+            await pw.expect(dialog.get_by_role("heading", name="clip-6.wav")).to_be_focused()
+            await pw.expect(dialog.locator(".transcript p").first).to_have_text("<b>Example</b>")
+            await pw.expect(dialog.locator(".transcript b")).to_have_count(0)
+            await pw.expect(dialog.locator(".transcript")).to_contain_text("End of recording.")
+            await pw.expect(dialog.locator("dl")).to_contain_text("Parakeet TDT 0.6B")
+            await pw.expect(dialog.locator("dl")).to_contain_text("25 s")
+            await pw.expect(dialog.locator("dl")).to_contain_text("pyannote 3.0 + TitaNet")
+            assert await dialog.evaluate("""node => {
+                const text = node.querySelector('.transcript');
+                return node.clientHeight < node.scrollHeight && text.clientHeight === text.scrollHeight;
+            }""")
+            if folder := os.environ.get("KAMERTON_UI_ARTIFACTS"):
+                Path(folder).mkdir(parents=True, exist_ok=True)
+                await page.screenshot(path=Path(folder) / f"history-dialog-{engine}.png")
+            await page.keyboard.press("Escape")
+            await pw.expect(dialog).to_be_hidden()
+            await pw.expect(first).to_be_focused()
             await page.locator("#history-next").click()
             await pw.expect(page.locator("#history-page")).to_have_text("2 of 2")
-            await pw.expect(history.locator("details")).to_have_count(1)
-            await pw.expect(history.locator("summary")).to_contain_text("clip-1.wav")
+            await pw.expect(items).to_have_count(1)
+            older = items.first.get_by_role("button")
+            await pw.expect(older).to_contain_text("clip-1.wav")
+            await older.click()
+            legacy = page.get_by_role("dialog", name="clip-1.wav")
+            await pw.expect(legacy).to_contain_text("Model and settings were not saved")
+            await pw.expect(legacy).to_contain_text("Transcript number 1")
+            await legacy.get_by_role("button", name="Close", exact=True).click()
 
             await page.reload()
-            await pw.expect(history.locator("details")).to_have_count(5)
-            await pw.expect(history.locator("summary").first).to_contain_text("clip-6.wav")
+            await pw.expect(items).to_have_count(5)
+            await pw.expect(first).to_contain_text("clip-6.wav")
+            await pw.expect(first).to_contain_text("Parakeet TDT 0.6B")
             await page.evaluate("""() => {
                 const key = 'kamerton_dictation_history';
                 const entries = JSON.parse(localStorage.getItem(key));
@@ -97,12 +134,12 @@ async def test_dictation_stages_and_local_paged_history(live_client, engine):
             retention = page.locator("#history-retention")
             await retention.select_option("7")
             await page.evaluate("location.hash = '#dict'")
-            await pw.expect(history.locator("summary").first).to_contain_text("clip-5.wav")
+            await pw.expect(first).to_contain_text("clip-5.wav")
             await pw.expect(page.locator("#history-pages")).to_be_hidden()
             await page.evaluate("location.hash = '#settings'")
             await retention.select_option("off")
             await page.evaluate("location.hash = '#dict'")
-            await pw.expect(history.locator("details")).to_have_count(0)
+            await pw.expect(items).to_have_count(0)
             assert await page.evaluate("localStorage.getItem('kamerton_dictation_history')") is None
             await pw.expect(page.locator("#history-empty")).to_contain_text("history is off")
             width = await page.evaluate("[document.documentElement.scrollWidth, window.innerWidth]")

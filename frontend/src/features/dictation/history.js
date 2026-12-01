@@ -1,6 +1,32 @@
 import { HISTORY_KEY, historyRetention } from "@/lib/history-retention";
 const MAX_ENTRIES = 200;
 const MAX_JSON_LENGTH = 1_500_000;
+const MODES = ["auto", "on", "off"];
+const DIARIZERS = ["nemotron-3", "pyannote-titanet"];
+
+export function transcriptMetadata(result) {
+  const { model, settings } = result?.metadata || {};
+  if (typeof model?.id !== "string" || !/^[a-z0-9_-]{1,80}$/i.test(model.id) ||
+      typeof model.title !== "string" || !model.title || model.title.length > 200) return null;
+  const saved = {};
+  for (const key of ["punctuation", "itn"]) {
+    if (MODES.includes(settings?.[key])) saved[key] = settings[key];
+  }
+  for (const key of ["diarization", "vad", "hotwords_default", "glossary_prompt"]) {
+    if (typeof settings?.[key] === "boolean") saved[key] = settings[key];
+  }
+  for (const key of ["hotwords_boost", "whisper_beam_size", "parakeet_max_segment"]) {
+    if (Number.isFinite(settings?.[key])) saved[key] = settings[key];
+  }
+  if (["auto", "ru", "en"].includes(settings?.nemotron_language)) {
+    saved.nemotron_language = settings.nemotron_language;
+  }
+  return { model: { id: model.id, title: model.title }, settings: saved };
+}
+
+export function transcriptDiarizer(result) {
+  return DIARIZERS.includes(result?.diarizer) ? result.diarizer : null;
+}
 
 export function transcriptSegments(result) {
   if (!Array.isArray(result?.segments)) return [];
@@ -32,7 +58,13 @@ export function saveHistory(filename, result) {
   if (historyRetention() === "off") return entries;
   const at = Date.now();
   const id = window.crypto?.randomUUID?.() || `${at}-${Math.random().toString(36).slice(2)}`;
-  const entry = { id, at, filename, result: { text: result.text || "", segments: transcriptSegments(result) } };
+  const metadata = transcriptMetadata(result);
+  const diarizer = transcriptDiarizer(result);
+  const saved = { text: result.text || "", segments: transcriptSegments(result) };
+  if (metadata) saved.metadata = metadata;
+  if (diarizer) saved.diarizer = diarizer;
+  if (Number.isFinite(result.audio_seconds) && result.audio_seconds > 0) saved.audio_seconds = result.audio_seconds;
+  const entry = { id, at, filename, result: saved };
   if (!entry.result.text.trim() && !entry.result.segments.length) return entries;
   const serialized = [JSON.stringify(entry)];
   let length = serialized[0].length + 2;

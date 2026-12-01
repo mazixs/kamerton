@@ -57,6 +57,13 @@ async def test_dictation_serves_repeat_without_recording_new_inference(client_re
         assert first.json()["cached"] is False and repeated.json()["cached"] is True
         assert repeated.json()["text"] == first.json()["text"]
         assert repeated.json()["audio_seconds"] == first.json()["audio_seconds"]
+        assert repeated.json()["metadata"] == first.json()["metadata"] == {
+            "model": {"id": "rnnt", "title": "GigaAM v3 RNN-T"},
+            "settings": {
+                "diarization": False, "punctuation": "auto", "itn": "auto", "vad": False,
+                "hotwords_default": True, "hotwords_boost": 5.0,
+            },
+        }
         assert repeated.json()["rtf"] is None
         assert repeated.headers["Cache-Control"] == "no-store"
         events = [await asyncio.wait_for(anext(subscription), 1) for _ in range(2)]
