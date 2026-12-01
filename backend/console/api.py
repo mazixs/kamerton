@@ -478,6 +478,26 @@ async def _worker_progress(client: httpx.AsyncClient, url: str, report) -> None:
         await asyncio.sleep(0.35)
 
 
+def _transcription_metadata(config: EngineConfig, format_: str, payload: list[tuple[str, str]]) -> dict[str, Any]:
+    head = HEADS[config.variant]
+    settings: dict[str, Any] = {"diarization": format_ == "diarized_json"}
+    if head.runtime == "gigastt":
+        settings.update(punctuation=config.punctuation, itn=config.itn, vad=config.vad,
+                        hotwords_default=config.hotwords_default, hotwords_boost=config.hotwords_boost)
+    elif config.variant == "t_one":
+        settings["punctuation"] = "off" if config.punctuation == "off" else "on"
+    elif head.runtime == "whisper":
+        settings.update(whisper_beam_size=config.whisper_beam_size,
+                        glossary_prompt=any(name == "prompt" for name, _ in payload))
+    elif config.variant == "nemotron_35_asr":
+        language = dict(payload).get("language") or config.nemotron_language
+        if language in {"auto", "ru", "en"}:
+            settings["nemotron_language"] = language
+    elif head.runtime == "parakeet":
+        settings["parakeet_max_segment"] = config.parakeet_max_segment
+    return {"model": {"id": head.id, "title": head.title}, "settings": settings}
+
+
 @admin.post("/test")
 async def test_transcription(request: Request, resources: RequestResources, use_cache: bool = True) -> JSONResponse:
     """Transcribe one file and report how long it took on this machine."""
@@ -513,6 +533,7 @@ async def test_transcription(request: Request, resources: RequestResources, use_
     glossary_text = read_glossary(request.app.state.settings.hotwords_path)
     if runtime == "whisper":
         payload = whisper_prompt_fields(payload, glossary_text)
+    metadata = _transcription_metadata(current, format_, payload)
     cache = request.app.state.transcription_cache
     key = None
     if use_cache:
@@ -525,7 +546,7 @@ async def test_transcription(request: Request, resources: RequestResources, use_
         cached = cache.get(key)
         if cached is not None:
             stage("cache_hit")
-            return JSONResponse({**json.loads(cached.body), **diarizer_fields, "cached": True,
+            return JSONResponse({**json.loads(cached.body), **diarizer_fields, "metadata": metadata, "cached": True,
                                  "elapsed": round(time.perf_counter() - started, 3), "rtf": None},
                                 headers={"Cache-Control": "no-store"})
 
@@ -591,6 +612,7 @@ async def test_transcription(request: Request, resources: RequestResources, use_
     return JSONResponse(
         {
             **result,
+            "metadata": metadata,
             "cached": False,
             "elapsed": round(elapsed, 3),
             "rtf": round(elapsed / audio_seconds, 3) if audio_seconds else None,

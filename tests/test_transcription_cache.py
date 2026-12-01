@@ -61,6 +61,13 @@ async def test_dictation_serves_repeat_without_recording_new_inference(client_re
         assert first.json()["cached"] is False and repeated.json()["cached"] is True
         assert repeated.json()["text"] == first.json()["text"]
         assert repeated.json()["audio_seconds"] == first.json()["audio_seconds"]
+        assert repeated.json()["metadata"] == first.json()["metadata"] == {
+            "model": {"id": "rnnt", "title": "GigaAM v3 RNN-T"},
+            "settings": {
+                "diarization": False, "punctuation": "auto", "itn": "auto", "vad": False,
+                "hotwords_default": True, "hotwords_boost": 5.0,
+            },
+        }
         assert repeated.json()["rtf"] is None
         assert repeated.headers["Cache-Control"] == "no-store"
         events = [await asyncio.wait_for(anext(subscription), 1) for _ in range(2)]
@@ -77,13 +84,14 @@ async def test_dictation_cache_preserves_default_and_separates_experimental_diar
     monkeypatch.setattr(state.supervisor.process, "config", EngineConfig(variant="t_one"))
     engine_requests = []
     damaged = False
+    timeline = [{"start": 0.1, "end": 0.8, "speaker": 0}]
 
     async def engine(request):
         content = request.content
         engine_requests.append(EXPERIMENTAL_DIARIZER.encode() in content)
         if damaged:
             return httpx.Response(409, json={"error": {"code": "diarization_weights_invalid"}})
-        return httpx.Response(200, json={"text": "test", "segments": [], "speaker_segments": []})
+        return httpx.Response(200, json={"text": "test", "segments": [], "speaker_segments": timeline})
 
     original_client = httpx.AsyncClient
     transport = httpx.MockTransport(engine)
@@ -106,6 +114,11 @@ async def test_dictation_cache_preserves_default_and_separates_experimental_diar
         assert (default["diarizer"], default["cached"]) == (DEFAULT_DIARIZER, True)
         assert (alternative["diarizer"], alternative["cached"]) == (EXPERIMENTAL_DIARIZER, False)
         assert (repeated["diarizer"], repeated["cached"]) == (EXPERIMENTAL_DIARIZER, True)
+        assert alternative["speaker_segments"] == repeated["speaker_segments"] == timeline
+        assert alternative["metadata"] == repeated["metadata"] == {
+            "model": {"id": "t_one", "title": "T-one Russian"},
+            "settings": {"diarization": True, "punctuation": "on"},
+        }
         assert engine_requests == [False, True]
 
         files = {"file": ("test.wav", wav_bytes(), "audio/wav")}

@@ -49,8 +49,12 @@ async def owner_ui(live_client):
                 if path == "/auth/login":
                     if headers.get("x-kamerton-login") != "1" or req.method != "POST":
                         return await route.fulfill(status=403)
-                    if req.post_data_json != {"username": "owner", "password": "browser-test-password"}:
+                    data = req.post_data_json
+                    if {k: data.get(k) for k in ("username", "password")} != {
+                        "username": "owner", "password": "browser-test-password",
+                    } or type(data.get("remember")) is not bool:
                         return await route.fulfill(status=401)
+                    config["remember"] = data["remember"]
                     config["authenticated"] = True
                     return await route.fulfill(json={"mode": "owner", "authenticated": True, "csrf_token": "browser-test-csrf"})
                 if (path.startswith("/api/") or path == "/auth/logout") and not config["authenticated"]:
@@ -72,6 +76,8 @@ async def owner_ui(live_client):
                     return await route.fulfill(status=201, json={**row, "key": SECRET})
                 if path.startswith("/api/keys/") and path.endswith("/revoke"):
                     next(row for row in config["rows"] if row["id"] == path.split("/")[3])["revoked_at"] = NOW
+                    if config.pop("lose_revoke_response", False):
+                        return await route.fulfill(status=502)
                     return await route.fulfill(status=204)
                 if path == "/api/client-models":
                     return await route.fulfill(json={"object": "list", "data": config["models"]})
@@ -112,7 +118,10 @@ async def test_login_expiry_and_logout_in_chrome(owner_ui):
     await expect(password).to_be_empty()
     await user.fill("owner")
     await password.fill("browser-test-password")
+    await page.get_by_role("checkbox", name="Запомнить вход на этом устройстве").check()
     await password.press("Enter")
+    await expect(page.locator("#owner-logout")).to_have_text("Выйти")
+    assert config["remember"] is True
     config["fail"]["/auth/logout"] = 503
     await page.locator("#owner-logout").click()
     await expect(page.locator("#logout-error")).to_contain_text("Выход не подтверждён")
@@ -222,6 +231,18 @@ async def test_revoked_key_disappears_when_refresh_fails_in_chrome(owner_ui):
     await expect(page.locator("#key-list")).not_to_contain_text("Phone")
     await expect(page.locator("#key-list")).to_contain_text("Laptop")
     await expect(page.locator("#key-retry")).to_be_visible()
+
+
+async def test_revocation_is_confirmed_from_list_after_proxy_loses_response(owner_ui):
+    page, expect, config, origin = owner_ui
+    config["rows"] = [{"id": "1", "name": "Phone", "created_at": NOW, "revoked_at": None}]
+    config["lose_revoke_response"] = True
+    await page.goto(origin + "/#api")
+    await page.get_by_role("button", name="Revoke key for Phone").click()
+    await page.locator("#revoke-confirm").click()
+    await expect(page.locator("#key-notice")).to_have_text("Key revoked.")
+    await expect(page.locator("#key-list")).not_to_contain_text("Phone")
+    assert config["rows"][0]["revoked_at"] == NOW
 
 
 async def test_key_cleanup_and_responsive_locales_in_chrome(owner_ui):

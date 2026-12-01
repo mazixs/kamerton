@@ -6,3 +6,38 @@
 .copy-control > .small {margin-inline-start:.35rem}
 .result .copy-control {max-inline-size:100%}
 .result .copy-control .manual {min-inline-size:min(16rem,100%)}
+.history-entries {list-style:none; margin:0; padding:0; border-block-start:1px solid var(--line)}
+.history-entries:empty {display:none}
+.history-entries li {border-block-end:1px solid var(--line)}
+.history-entry {display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:.3rem .9rem; width:100%; min-block-size:3.25rem; padding:.65rem .5rem; border:0; border-radius:0; color:var(--ink); background:transparent; text-align:start; white-space:normal; overflow-wrap:anywhere}
+.history-entry:enabled:hover,.history-entry:focus-visible {background:var(--tint)}
+.history-entry :is(strong,small) {display:block}
+.history-entry time,.history-dialog-head time,.history-entry small {color:var(--sub); font-size:var(--meta)}
+.history-chevron {color:var(--sub)}
+
+#history-dialog {inline-size:min(calc(100% - 2rem),47rem); padding:0; overflow:auto; overscroll-behavior:contain}
+.history-dialog-head,.history-dialog-footer {display:flex; align-items:start; justify-content:space-between; flex-wrap:wrap; gap:.5rem 1rem; padding:.85rem var(--pad); background:var(--paper)}
+.history-dialog-head {position:sticky; inset-block-start:0; border-block-end:1px solid var(--line); z-index:1}
+.history-dialog-head > div {flex:1; min-inline-size:min(12rem,100%)}
+.history-dialog-head h2 {inline-size:fit-content; max-inline-size:100%; font-size:clamp(1.15rem,1rem + .55vw,1.5rem); overflow-wrap:anywhere}
+#history-dialog-title:focus-visible {outline:1px solid var(--focus); outline-offset:.2em}
+.history-dialog-footer {position:sticky; inset-block-end:0; align-items:center; border-block-start:1px solid var(--line)}
+.history-dialog-footer .manual {margin-block:.75rem 0}
+.history-dialog-body {padding:var(--pad)}
+.history-dialog-body h3 {margin-block:0 .5rem; font-size:1.04rem}
+#history-dialog .transcript {max-block-size:none; overflow:visible; font-size:1.0625rem; line-height:1.72}
+.history-dialog-body > .help {margin-block-end:1rem}
+.history-metadata {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap:.65rem 1rem; margin-block-end:1.15rem; padding:.85rem; background:var(--tint); border-radius:.375rem}
+.history-metadata dt {color:var(--sub); font-size:var(--meta)}
+.history-metadata dd {font-weight:550; overflow-wrap:anywhere}
+@media(max-width:36em){
+  .history-entry {grid-template-columns:minmax(0,1fr) auto}
+  .history-entry time {grid-row:2; grid-column:1}
+  .history-entry .history-chevron {grid-row:1 / span 2; grid-column:2}
+  #history-dialog {margin:0; inline-size:100%; block-size:100dvh; max-inline-size:100%; max-block-size:100dvh; border:0; border-radius:0}
+  .history-metadata {grid-template-columns:repeat(auto-fit,minmax(min(100%,8.6rem),1fr))}
+  .history-dialog-footer {padding-block-end:max(.85rem,env(safe-area-inset-bottom))}
+}
+@media(max-height:28em){
+  .history-dialog-head,.history-dialog-footer {position:static}
+}

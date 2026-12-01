@@ -3,6 +3,8 @@
 .login-header :focus-visible {outline-color:var(--signal)}
 [data-layout~="login-main"],[data-layout~="session-check"],main[data-layout~="login-main"] {inline-size:min(100%,32rem); margin-inline:auto; padding:clamp(2rem,7vh,5rem) var(--gutter)}
 [data-layout~="login-main"] form {gap:1.15rem; border:1px solid var(--line)}
+.remember-device {display:flex; align-items:center; gap:.625rem; min-block-size:2.75rem; cursor:pointer}
+.remember-device input {appearance:auto; inline-size:1.125rem; block-size:1.125rem; accent-color:var(--ink); flex:none}
 .login-page [data-layout~="brand"] {font-size:1.35rem}
 [data-layout~="session-check"] button {margin-block-start:.85rem}
 #key-list {list-style:none; padding:0; overflow-wrap:anywhere}
