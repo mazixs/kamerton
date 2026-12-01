@@ -213,9 +213,21 @@ th,td {text-align:start; padding:.5rem; border-bottom:1px solid var(--line); fon
 .api-model-row > .muted {display:grid; font-size:var(--secondary)}
 [data-layout~="api-model-field"] .api-model-row code {padding:0; background:transparent; font:.8125rem/1.35 var(--mono)}
 .api-model-row > p {grid-column:1/-1}
-[data-layout~="diarizer-row"] {display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:.4rem .75rem; padding:.65rem .75rem}
-[data-layout~="diarizer-progress"] {grid-column:1/-1}
-@media(max-width:34em){[data-layout~="diarizer-row"] {grid-template-columns:minmax(0,1fr) auto}[data-layout~="diarizer-row"] > div:first-child {grid-column:1/-1}}
+.diarizer-group {min-inline-size:0}
+[data-layout~="diarizer-row"] {display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:.25rem .75rem; padding:.45rem .75rem .65rem; border-block-start:1px solid var(--line)}
+.diarizer-choice {display:flex; align-items:center; gap:.7rem; min-block-size:3rem; cursor:pointer}
+.diarizer-choice input {inline-size:1.125rem; block-size:1.125rem; flex:none; margin:0; accent-color:var(--accent)}
+.diarizer-choice:focus-within {outline:2px solid var(--focus); outline-offset:2px}
+.diarizer-choice span {overflow-wrap:anywhere}
+@supports not (accent-color:auto){
+  .diarizer-choice {position:relative}
+  .diarizer-choice input {position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%)}
+  .diarizer-choice span {display:flex; align-items:center; gap:.7rem}
+  .diarizer-choice span::before {content:""; inline-size:1.125rem; block-size:1.125rem; border:1px solid var(--accent); border-radius:50%; flex:none}
+  .diarizer-choice input:checked+span::before {background:var(--accent); box-shadow:inset 0 0 0 .2rem var(--paper)}
+}
+.diarizer-description, [data-layout~="diarizer-progress"] {grid-column:1/-1}
+@media(max-width:34em){[data-layout~="diarizer-row"] {grid-template-columns:minmax(0,1fr) auto}.diarizer-choice {grid-column:1/-1}}
 :is(.snippet,[data-layout~="snippet"]) [data-layout~="titleline"] {margin-block-end:.5rem}
 #compare-results :is(.panel,[data-layout~="panel"]) {border-block-start:2px solid var(--edge)}
 #compare-models {justify-self:start}

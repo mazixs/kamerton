@@ -22,12 +22,20 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from . import owner_access
 from .audio_decode import whisper_audio
 from .auth import require_api_key
-from .catalog import DEFAULT_LANG, HEADS, LANGS, PUBLIC_MODEL_ID, has_weight, is_downloaded, openai_model_id, pick
+from .catalog import DEFAULT_LANG, HEADS, LANGS, PUBLIC_MODEL_ID, is_downloaded, openai_model_id, pick
+from .diarization import (
+    DEFAULT_DIARIZER,
+    DIARIZATION_RUNTIMES,
+    DIARIZERS,
+    has_sherpa_diarization,
+    resolve_diarizer,
+    targets_for,
+    weights_present,
+)
 from .downloader import DownloadError, download_assets
 from .engine import runtime_available
 from .errors import ApiError
 from .glossary import entry_issues, parse_context, read_glossary, whisper_prompt_fields
-from .model_assets import DIARIZATION
 from .proxy import (
     RequestResources,
     TIMESTAMP_GRANULARITIES,
@@ -139,6 +147,7 @@ def _status_payload(request: Request) -> dict[str, Any]:
     supervisor = request.app.state.supervisor
     settings = request.app.state.settings
     current = supervisor.current
+    diarizers = [_diarization_status(request, diarizer) for diarizer in DIARIZERS]
     return {
         "status": supervisor.status,
         # `detail` - готовая строка по-русски, она же идет в логи. `detail_code` и
@@ -183,8 +192,9 @@ def _status_payload(request: Request) -> dict[str, Any]:
         "compare_enabled": supervisor.compare_enabled,
         "compare_available": supervisor.compare_available,
         "compare_single_engine": settings.compare_single_engine,
-        "diarization_installed": has_weight(settings.model_dir / DIARIZATION.name, DIARIZATION.size),
-        "diarization": _diarization_status(request),
+        "diarization_installed": diarizers[0]["status"] == "installed",
+        "diarization": diarizers[0],
+        "diarizers": diarizers,
         "transcription_cache": request.app.state.transcription_cache.status(),
     }
 
@@ -258,25 +268,37 @@ async def deploy(request: Request, body: DeployRequest) -> dict[str, Any]:
     return {"status": "accepted", "config": config.to_dict()}
 
 
-def _diarization_status(request: Request) -> dict[str, Any]:
+def _diarizer_available(request: Request, diarizer: str) -> bool:
+    return runtime_available(request.app.state.settings, "parakeet_tdt_v3") and (
+        diarizer == DEFAULT_DIARIZER or has_sherpa_diarization()
+    )
+
+
+def _diarization_status(request: Request, diarizer: str) -> dict[str, Any]:
     state = request.app.state
-    installed = has_weight(state.settings.model_dir / DIARIZATION.name, DIARIZATION.size)
-    activity = state.diarization_status if state.diarization_status.get("status") in {"downloading", "error"} else {}
-    return {"available": runtime_available(state.settings, "parakeet_tdt_v3"),
-            "bytes": DIARIZATION.size, "status": "installed" if installed else "missing",
-            **(activity if not installed else {})}
+    installed = weights_present(state.settings.model_dir, diarizer)
+    activity = state.diarization_status.get(diarizer, {})
+    return {"id": diarizer, "available": _diarizer_available(request, diarizer),
+            "bytes": sum(asset.size for asset in DIARIZERS[diarizer]), "status": "installed" if installed else "missing",
+            **activity}
 
 
-async def _download_diarization(request: Request) -> None:
+def _publish_diarization_status(request: Request, diarizer: str, activity: dict[str, Any]) -> None:
+    state = request.app.state
+    state.diarization_status[diarizer] = activity
+    state.bus.publish({"type": "diarization", **_diarization_status(request, diarizer)})
+
+
+async def _download_diarization(request: Request, diarizer: str) -> None:
     state = request.app.state
 
     def notify(status: str, **extra: Any) -> None:
-        state.diarization_status = {"status": status, **extra}
-        state.bus.publish({"type": "diarization", **_diarization_status(request)})
+        activity = {"status": status, **extra} if status != "installed" else {}
+        _publish_diarization_status(request, diarizer, activity)
 
     notify("downloading", progress=None)
     try:
-        await download_assets([(state.settings.model_dir, DIARIZATION)],
+        await download_assets(targets_for(state.settings.model_dir, diarizer),
                               lambda event: notify("downloading", progress=event["percent"]))
     except DownloadError as exc:
         notify("error", kind=exc.kind, http_status=exc.http_status)
@@ -286,19 +308,27 @@ async def _download_diarization(request: Request) -> None:
 
 
 @admin.post("/models/diarization")
-async def install_diarization(request: Request) -> dict[str, int]:
+async def install_default_diarization(request: Request) -> dict[str, int]:
+    return await install_diarization(request, DEFAULT_DIARIZER)
+
+
+@admin.post("/models/diarization/{diarizer}")
+async def install_diarization(request: Request, diarizer: str) -> dict[str, int]:
+    diarizer = resolve_diarizer(diarizer)
     state = request.app.state
-    if not runtime_available(state.settings, "parakeet_tdt_v3"):
+    if not _diarizer_available(request, diarizer):
         raise ApiError(409, "Движок диаризации не установлен.", "runtime_unavailable")
     async with state.diarization_lock:
-        task = state.diarization_task
+        task = state.diarization_tasks.get(diarizer)
         if task is None or task.done():
-            if _diarization_status(request)["status"] == "installed":
-                return {"installed_bytes": DIARIZATION.size}
-            task = state.diarization_task = asyncio.create_task(_download_diarization(request))
-            task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
-    await asyncio.shield(task)
-    return {"installed_bytes": DIARIZATION.size}
+            if diarizer != DEFAULT_DIARIZER or not weights_present(state.settings.model_dir, diarizer):
+                task = state.diarization_tasks[diarizer] = asyncio.create_task(_download_diarization(request, diarizer))
+                task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+            else:
+                task = None
+    if task is not None:
+        await asyncio.shield(task)
+    return {"installed_bytes": sum(asset.size for asset in DIARIZERS[diarizer])}
 
 
 @admin.post("/stop")
@@ -491,11 +521,15 @@ async def test_transcription(request: Request, resources: RequestResources, use_
 
     runtime = HEADS[current.variant].runtime
     format_ = form.get("response_format", "json" if runtime == "gigastt" else "verbose_json")
-    if format_ == "diarized_json" and runtime not in ("parakeet", "sherpa"):
+    if format_ == "diarized_json" and runtime not in DIARIZATION_RUNTIMES:
         raise ApiError(400, "Диаризация доступна с Parakeet, Nemotron ASR и T-one.", "diarization_unsupported")
+    diarizer = form.get("diarizer", DEFAULT_DIARIZER) if format_ == "diarized_json" else None
+    diarizer_fields = {"diarizer": diarizer} if diarizer is not None else {}
     source = "microphone" if form.get("source") == "microphone" else "file"
     payload = [("model", PUBLIC_MODEL_ID), ("response_format", format_)]
     payload.extend((k, v) for k, v in fields if k == "language" or k in TIMESTAMP_GRANULARITIES)
+    if diarizer is not None and diarizer != DEFAULT_DIARIZER:
+        payload.append(("diarizer", diarizer))
     glossary_text = read_glossary(request.app.state.settings.hotwords_path)
     if runtime == "whisper":
         payload = whisper_prompt_fields(payload, glossary_text)
@@ -512,7 +546,7 @@ async def test_transcription(request: Request, resources: RequestResources, use_
         cached = cache.get(key)
         if cached is not None:
             stage("cache_hit")
-            return JSONResponse({**json.loads(cached.body), "metadata": metadata, "cached": True,
+            return JSONResponse({**json.loads(cached.body), **diarizer_fields, "metadata": metadata, "cached": True,
                                  "elapsed": round(time.perf_counter() - started, 3), "rtf": None},
                                 headers={"Cache-Control": "no-store"})
 
@@ -546,7 +580,11 @@ async def test_transcription(request: Request, resources: RequestResources, use_
     elapsed = time.perf_counter() - started
 
     if response.status_code >= 400:
-        return JSONResponse(status_code=response.status_code, content=_engine_error(response))
+        failure = _engine_error(response)
+        error = failure.get("error")
+        if diarizer and isinstance(error, dict) and error.get("code") == "diarization_weights_invalid":
+            _publish_diarization_status(request, diarizer, {"status": "error", "kind": "checksum"})
+        return JSONResponse(status_code=response.status_code, content=failure)
 
     stage("preparing_result")
     text = ""
@@ -566,7 +604,8 @@ async def test_transcription(request: Request, resources: RequestResources, use_
     result = {
         "text": text,
         "audio_seconds": audio_seconds,
-        **({"segments": body["segments"]} if "segments" in body and format_ == "diarized_json" else {}),
+        **diarizer_fields,
+        **({key: body[key] for key in ("segments", "speaker_segments") if key in body} if diarizer else {}),
     }
     if key is not None:
         cache.put(key, CachedResponse(json.dumps(result, ensure_ascii=False).encode()))

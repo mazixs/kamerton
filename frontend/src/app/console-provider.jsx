@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { apiKeyStorage, createApiClient, defaultJsonLimit, isOwnerSession, jsonLimitOf, readSession } from "@/shared/api/client"
+import { DEFAULT_DIARIZER, readDiarizerPreference, writeDiarizerPreference } from "@/shared/diarization"
 import { useLanguage } from "@/shared/i18n"
 import { readPage, setPage } from "./routes"
 import { ConsoleContext } from "./use-console"
@@ -15,6 +16,7 @@ export function ConsoleProvider({ children }) {
   const [jsonLimit, setJsonLimit] = useState(defaultJsonLimit)
   const [page, setCurrentPage] = useState(readPage)
   const [status, setStatus] = useState(null)
+  const [preferredDiarizer, setPreferredDiarizer] = useState(readDiarizerPreference)
   const [statusError, setStatusError] = useState(null)
   const [heads, setHeads] = useState([])
   const [catalog, setCatalog] = useState("loading")
@@ -26,6 +28,11 @@ export function ConsoleProvider({ children }) {
   const headRequest = useRef(0)
   const statusRequest = useRef(0)
   const checkedOut = useRef(false)
+
+  function chooseDiarizer(id) {
+    setPreferredDiarizer(id)
+    writeDiarizerPreference(id)
+  }
 
   const onUnauthorized = useCallback(() => {
     if (authority.current.leaving) return
@@ -195,7 +202,11 @@ export function ConsoleProvider({ children }) {
         } else if (payload.type === "download") {
           setStatus(current => ({ ...current, status: "downloading", deploying: payload.variant, download_percent: payload.percent }))
         } else if (payload.type === "diarization") {
-          setStatus(current => current && { ...current, diarization: payload, diarization_installed: payload.status === "installed" })
+          setStatus(current => current && {
+            ...current,
+            diarizers: current.diarizers?.map(model => model.id === payload.id ? payload : model),
+            ...(payload.id === DEFAULT_DIARIZER && { diarization: payload, diarization_installed: payload.status === "installed" }),
+          })
         }
         for (const listener of subscribers.current) listener(payload)
       }
@@ -230,6 +241,7 @@ export function ConsoleProvider({ children }) {
   const value = {
     api, mode, key, updateKey, page, setPage, lang, t, changeLanguage, jsonLimit, checkSession, sessionError,
     logout, loggingOut, logoutError, status, statusError, catalog, heads, catalogError, logs, refreshStatus, loadHeads, subscribe,
+    preferredDiarizer, chooseDiarizer,
   }
   return <ConsoleContext.Provider value={value}>{children}</ConsoleContext.Provider>
 }

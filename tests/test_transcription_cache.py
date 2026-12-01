@@ -2,9 +2,13 @@ import asyncio
 import struct
 from uuid import uuid4
 
+import httpx
+
 from conftest import wav_bytes
 
 from console import transcription_cache
+from console.diarization import DEFAULT_DIARIZER, EXPERIMENTAL_DIARIZER
+from console.state import EngineConfig
 from console.transcription_cache import CachedResponse, TranscriptionCache, transcription_key
 
 
@@ -75,6 +79,66 @@ async def test_dictation_serves_repeat_without_recording_new_inference(client_re
         client_ready.app.state.transcription_cache.close()
 
 
+async def test_dictation_cache_preserves_default_and_separates_experimental_diarizer(client_ready, monkeypatch):
+    state = client_ready.app.state
+    monkeypatch.setattr(state.supervisor.process, "config", EngineConfig(variant="t_one"))
+    engine_requests = []
+    damaged = False
+    timeline = [{"start": 0.1, "end": 0.8, "speaker": 0}]
+
+    async def engine(request):
+        content = request.content
+        engine_requests.append(EXPERIMENTAL_DIARIZER.encode() in content)
+        if damaged:
+            return httpx.Response(409, json={"error": {"code": "diarization_weights_invalid"}})
+        return httpx.Response(200, json={"text": "test", "segments": [], "speaker_segments": timeline})
+
+    original_client = httpx.AsyncClient
+    transport = httpx.MockTransport(engine)
+    monkeypatch.setattr("console.api.httpx.AsyncClient", lambda **kwargs: original_client(transport=transport, **kwargs))
+
+    async def dictate(diarizer=None):
+        data = {"response_format": "diarized_json"}
+        if diarizer is not None:
+            data["diarizer"] = diarizer
+        response = await client_ready.post("/api/test", files={"file": ("test.wav", wav_bytes(), "audio/wav")}, data=data)
+        assert response.status_code == 200
+        return response.json()
+
+    try:
+        old = await dictate()
+        default = await dictate(DEFAULT_DIARIZER)
+        alternative = await dictate(EXPERIMENTAL_DIARIZER)
+        repeated = await dictate(EXPERIMENTAL_DIARIZER)
+        assert (old["diarizer"], old["cached"]) == (DEFAULT_DIARIZER, False)
+        assert (default["diarizer"], default["cached"]) == (DEFAULT_DIARIZER, True)
+        assert (alternative["diarizer"], alternative["cached"]) == (EXPERIMENTAL_DIARIZER, False)
+        assert (repeated["diarizer"], repeated["cached"]) == (EXPERIMENTAL_DIARIZER, True)
+        assert alternative["speaker_segments"] == repeated["speaker_segments"] == timeline
+        assert alternative["metadata"] == repeated["metadata"] == {
+            "model": {"id": "t_one", "title": "T-one Russian"},
+            "settings": {"diarization": True, "punctuation": "on"},
+        }
+        assert engine_requests == [False, True]
+
+        files = {"file": ("test.wav", wav_bytes(), "audio/wav")}
+        for endpoint in ("/api/test", "/v1/audio/transcriptions"):
+            invalid = await client_ready.post(endpoint, data={"response_format": "diarized_json"},
+                                              files={**files, "diarizer": ("invalid.txt", b"extra file", "text/plain")})
+            assert invalid.status_code == 400 and invalid.json()["error"]["code"] == "invalid_diarizer"
+        assert engine_requests == [False, True]
+
+        damaged = True
+        failure = await client_ready.post("/api/test?use_cache=false", files=files,
+                                          data={"response_format": "diarized_json", "diarizer": EXPERIMENTAL_DIARIZER})
+        assert failure.status_code == 409 and failure.json()["error"]["code"] == "diarization_weights_invalid"
+        experimental = next(row for row in (await client_ready.get("/api/status")).json()["diarizers"]
+                            if row["id"] == EXPERIMENTAL_DIARIZER)
+        assert (experimental["status"], experimental["kind"]) == ("error", "checksum")
+    finally:
+        state.transcription_cache.close()
+
+
 async def test_simultaneous_api_repeats_reuse_complete_response(client_ready):
     async def request(name, response_format="json"):
         return await client_ready.post("/v1/audio/transcriptions", data={"response_format": response_format},
@@ -113,7 +177,6 @@ async def test_benchmark_requests_skip_reading_and_writing_cache(client_ready):
 
 async def test_cached_explicit_model_does_not_switch_current_engine(client_ready):
     supervisor = client_ready.app.state.supervisor
-    from console.state import EngineConfig
 
     data = {"model": "gigaam-v3-rnnt"}
     files = {"file": ("same.wav", wav_bytes(), "audio/wav")}

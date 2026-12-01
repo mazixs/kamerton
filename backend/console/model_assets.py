@@ -102,3 +102,11 @@ SILERO = Asset(PARAKEET, "silero-vad-f16.gguf", 1264928,
     "8160489282352accc0e95925c2f6bf3d76fb8f7bccdce5c7e46808cb15e8443c")
 DIARIZATION = Asset(PARAKEET, "nemotron-3-diarization-f16.gguf", 200715584,
     "3dca41a92162af6edf96276c4d2c397b034b55abf9eb2662a58cc7bc8c872683")
+PYANNOTE_SEGMENTATION = Asset(
+    "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0",
+    "model.onnx", 5992913, "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+)
+TITANET_SMALL = Asset(
+    "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/a8055d6daef723a6a4ecf4de233708575bf4994f",
+    "nemo_en_titanet_small.onnx", 40257283, "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e",
+)

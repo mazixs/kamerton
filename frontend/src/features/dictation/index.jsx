@@ -10,6 +10,7 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
+import { diarizerNames, selectedDiarizer } from "@/shared/diarization";
 import { microphoneAvailable } from "./audio.js";
 import { HistoryPanel } from "./history-panel";
 import { transcriptText } from "./history.js";
@@ -20,7 +21,7 @@ import { useTranscription } from "./use-transcription.js";
 import "./dictation.css";
 
 export function Dictation({ active }) {
-  const { api, status, statusError, heads, t, lang, subscribe, refreshStatus } = useConsole();
+  const { api, status, statusError, heads, t, lang, subscribe, refreshStatus, preferredDiarizer } = useConsole();
   const [mode, setMode] = useState("mic");
   const [file, setFile] = useState(null);
   const [diarize, setDiarize] = useState(false);
@@ -40,9 +41,10 @@ export function Dictation({ active }) {
   const ready = status?.status === "ready";
   const canUseMic = microphoneAvailable();
   const busy = starting || Boolean(transcription.stage);
-  const diarizationAvailable = !isMic && ["parakeet", "sherpa"].includes(status?.engine?.runtime);
+  const diarizer = selectedDiarizer(status, preferredDiarizer);
+  const diarizationAvailable = !isMic && diarizer && ["parakeet", "sherpa"].includes(status?.engine?.runtime);
   const phase = transcription.stage || (transcription.result ? (transcription.result.cached ? "cached" : "complete") : null);
-  const percent = status?.diarization?.progress;
+  const percent = diarizer?.progress;
   const progress = phase === "diarization_download" && Number.isInteger(percent) && percent >= 0 && percent <= 100
     ? ` ${percent}%` : "";
   const source = isMic ? mic.error ? t("mic.error", { message: mic.error })
@@ -111,7 +113,7 @@ export function Dictation({ active }) {
                 <span>{t("btn.file")}</span>
                 <Input type="file" id="file-input" accept="audio/*,.wav,.webm,.opus,.mp3,.ogg,.flac,.m4a" aria-label={t("btn.file")} disabled={recording || starting} onChange={(event) => chooseFile(event.target.files[0])} />
               </label>
-              <Button type="button" id="btn-send" className="primary" disabled={!file || !ready || busy} onClick={() => transcription.submit(file, file?.name, { diarize: diarizationAvailable && diarize })}>
+              <Button type="button" id="btn-send" className="primary" disabled={!file || !ready || busy} onClick={() => transcription.submit(file, file?.name, { diarizer: diarizationAvailable && diarize ? diarizer : null })}>
                 {t("audio.send")}
               </Button>
             </div>
@@ -120,7 +122,7 @@ export function Dictation({ active }) {
               <FieldLabel htmlFor="diarization-enabled">{t("diarization.enable")}</FieldLabel>
             </Field>
             <FieldDescription className="help" id="diarization-note" hidden={!diarizationAvailable}>
-              {t(status?.diarization_installed ? "diarization.installed" : "diarization.download")}
+              {diarizer && t(diarizer.status === "installed" ? "diarization.selected" : "diarization.firstUse", { model: diarizerNames[diarizer.id] })}
             </FieldDescription>
           </Layout>
         </div>

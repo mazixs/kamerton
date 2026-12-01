@@ -24,6 +24,7 @@ from starlette.types import Message, Receive, Scope, Send
 from .auth import require_client_key
 from .audio_decode import whisper_audio
 from .catalog import HEADS, PUBLIC_MODEL_ID, openai_model_id
+from .diarization import requested_diarizer
 from .errors import ApiError
 from .glossary import read_glossary, whisper_prompt_fields
 from .owner_access import require_active_client_key
@@ -152,6 +153,8 @@ def upload_fields(form: FormData) -> list[tuple[str, str]]:
             granularities.append((key, value))
         else:
             scalars[key] = value
+    if scalars.get("response_format") == "diarized_json":
+        requested_diarizer(form)
     return [*scalars.items(), *granularities]
 
 
