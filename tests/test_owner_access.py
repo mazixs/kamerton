@@ -138,7 +138,8 @@ async def test_cookie_and_key_are_separate(owner):
     result = await login(client)
     assert result.status_code == 200
     cookie = result.headers["set-cookie"]
-    assert all(item in cookie for item in ("__Host-kamerton_session=", "Secure", "HttpOnly", "SameSite=strict", "Path=/"))
+    assert all(item in cookie for item in ("__Host-kamerton_session=", "Secure", "HttpOnly", "SameSite=lax", "Path=/"))
+    assert "Domain=" not in cookie and f"Max-Age={owner_store.ABSOLUTE_SECONDS}" in cookie
     csrf = {"X-CSRF-Token": result.json()["csrf_token"], "Origin": ORIGIN}
     assert (await client.get("/auth/session")).json() == result.json()
     assert (await client.get("/v1/models")).status_code == 401
@@ -162,6 +163,40 @@ async def test_cookie_and_key_are_separate(owner):
         assert (await machine.get("/v1/models")).status_code == 401
     assert (await client.post("/auth/logout", headers=csrf)).status_code == 204
     assert (await client.get("/api/status", headers={"Cookie": cookie.split(";")[0]})).status_code == 401
+
+
+async def test_remembered_session_survives_restart_and_keeps_server_expiry(managed):
+    assert cli(managed, "init").returncode == 0
+    app = create_app(managed)
+    with app.state.owner_store.connection(write=True) as db:
+        db.execute("ALTER TABLE sessions DROP COLUMN remembered")
+        db.execute("INSERT INTO sessions(digest, csrf, created, touched) VALUES (?, ?, ?, ?)",
+                   (owner_store.digest("x" * 43), "old-csrf", time.time() - 7200, time.time() - 3600))
+    async with app.router.lifespan_context(app), http(app) as client:
+        store = app.state.owner_store
+        assert store.session("x" * 43) is None
+        malformed = await login(client, {**ACCOUNT, "remember": "true"})
+        assert malformed.status_code == 400
+        result = await login(client, {**ACCOUNT, "remember": True})
+        assert result.status_code == 200
+        cookie = result.headers["set-cookie"]
+        assert f"Max-Age={owner_store.REMEMBERED_ABSOLUTE_SECONDS}" in cookie
+        cookie_header = cookie.split(";", 1)[0]
+        with store.connection(write=True) as db:
+            db.execute("UPDATE sessions SET created=?,touched=?", (time.time() - 86400, time.time() - 7200))
+    restarted = create_app(managed)
+    async with restarted.router.lifespan_context(restarted), http(restarted) as client:
+        headers = {"Cookie": cookie_header}
+        assert (await client.get("/", headers=headers)).status_code == 200
+        session = (await client.get("/auth/session", headers=headers)).json()
+        assert session["authenticated"]
+        csrf = {**headers, "X-CSRF-Token": session["csrf_token"], "Origin": ORIGIN}
+        assert (await client.post("/api/keys", json={"name": "a"},
+                                  headers={**csrf, "Origin": "https://other.test"})).status_code == 403
+        with store.connection(write=True) as db:
+            db.execute("UPDATE sessions SET created=?", (time.time() - owner_store.REMEMBERED_ABSOLUTE_SECONDS,))
+        assert not (await client.get("/auth/session", headers=headers)).json()["authenticated"]
+        assert (await client.post("/auth/activity", headers=csrf)).status_code == 401
 
 
 async def test_client_key_revoke_covers_transcription_retry_and_restart(managed):

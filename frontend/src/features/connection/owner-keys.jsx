@@ -137,14 +137,22 @@ export function OwnerKeys({ api, active, page, lang, t, loggingOut }) {
     const row = selected;
     setRevoking(true);
     setRevokeError(false);
+    setNotice("");
     try {
-      await api("/api/keys/" + encodeURIComponent(row.id) + "/revoke", { method: "POST" });
+      try {
+        await api("/api/keys/" + encodeURIComponent(row.id) + "/revoke", { method: "POST" });
+      } catch (error) {
+        if (token !== session.current || (error.status && error.status < 500 && error.status !== 408)) throw error;
+        // A proxy can lose the response after SQLite has committed the revocation.
+        const { keys } = await api("/api/keys");
+        if (!keys?.some(key => key.id === row.id && key.revoked_at)) throw error;
+      }
       if (token !== session.current) return;
       ++listRequest.current;
       setRows(previous => previous?.filter(item => item.id !== row.id) || []);
       if (currentPage.current === "api") {
         setNotice("keys.revokedNotice");
-        if (revokeDialog.current.open && currentSelection.current?.id === row.id) {
+        if (revokeDialog.current?.open && currentSelection.current?.id === row.id) {
           revokeDialog.current.close();
           nameField.current.focus();
         }
@@ -152,7 +160,7 @@ export function OwnerKeys({ api, active, page, lang, t, loggingOut }) {
       }
     } catch {
       if (token === session.current && currentPage.current === "api") {
-        if (revokeDialog.current.open && currentSelection.current?.id === row.id) setRevokeError(true);
+        if (revokeDialog.current?.open && currentSelection.current?.id === row.id) setRevokeError(true);
         else setNotice("keys.revokeFailed");
       }
     } finally {
@@ -240,7 +248,9 @@ export function OwnerKeys({ api, active, page, lang, t, loggingOut }) {
                 <Button type="button" variant="outline" id="revoke-cancel" onClick={() => revokeDialog.current.close()}>
                   {t(revoking ? "keys.close" : "keys.cancel")}
                 </Button>
-                <Button type="button" variant="destructive" id="revoke-confirm" onClick={revoke} disabled={revoking}>{t("keys.revoke")}</Button>
+                <Button type="button" variant="destructive" id="revoke-confirm" onClick={revoke} disabled={revoking}>
+                  {t(revoking ? "keys.revoking" : "keys.revoke")}
+                </Button>
               </Layout>
               <p id="revoke-error" className="error" role="status">{revokeError && t("keys.revokeFailed")}</p>
             </Layout>

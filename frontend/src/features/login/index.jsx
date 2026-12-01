@@ -56,7 +56,9 @@ function Login() {
       const response = await sameOriginRequest("/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Kamerton-Login": "1" },
-        body: JSON.stringify({ username: fields.get("username"), password: fields.get("password") }),
+        body: JSON.stringify({
+          username: fields.get("username"), password: fields.get("password"), remember: fields.has("remember"),
+        }),
       })
       if (response.ok && isOwnerSession(await response.json())) {
         password.current.value = ""
@@ -93,6 +95,10 @@ function Login() {
               <Input ref={password} id="login-password" name="password" autoComplete="current-password" type="password"
                 aria-invalid={error === "auth.denied" || undefined} aria-describedby={error ? "login-error" : undefined} required />
             </Field>
+            <label className="remember-device">
+              <input type="checkbox" name="remember" />
+              {t("auth.rememberDevice")}
+            </label>
             <p id="login-error" className="error" role="alert">{error && t(error)}</p>
             <Button id="login-submit" type="submit" disabled={busy || checking}>{t(busy ? "auth.signingIn" : "auth.signIn")}</Button>
           </FieldGroup>

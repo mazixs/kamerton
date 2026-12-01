@@ -54,6 +54,8 @@ Open `http://localhost:8091` on the computer where the browser and Docker run. K
 2. In **Dictation**, upload a short WAV with speech or record a phrase and stop recording. You should see the transcript. Allow the microphone when asked. A browser can record at `http://localhost` on its own computer or over HTTPS with a trusted certificate. On a phone, `localhost` is the phone, not the Docker host; plain HTTP on a LAN address isn't enough. File upload doesn't require microphone permission.
 3. For an HTTPS client, open **Client API keys**, name the client and select **Create key**. Copy the key immediately; it's shown once. Use Base URL `https://stt.example.org/v1` (with your own name), model `kamerton`, and the key as `Authorization: Bearer …`. The key can be revoked separately and cannot manage the console. For local mode the Base URL is `http://localhost:8091/v1`; use `API_KEY` from `.env` if set (otherwise no key is needed; use any nonempty dummy value only if the client insists).
 
+On a trusted device, select **Keep me signed in on this device**. This session expires after seven days of inactivity or 30 days from sign-in, whichever comes first. A regular session expires after 30 minutes of inactivity or 12 hours from sign-in. Signing out ends the current session. Resetting the password through the local installer ends all owner sessions. SQLite stores the Argon2id password hash and session token digests.
+
 To test the HTTPS client yourself, put `recording.wav` in the current directory. The prompt doesn't echo the key:
 
 ```bash

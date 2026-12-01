@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 
 from .errors import ApiError, api_error_handler
-from .owner_store import ABSOLUTE_SECONDS, limited
+from .owner_store import ABSOLUTE_SECONDS, REMEMBERED_ABSOLUTE_SECONDS, limited
 from .settings import Settings
 
 COOKIE = "__Host-kamerton_session"
@@ -196,14 +196,17 @@ class OwnerBoundary:
         return await self.app(scope, replay, private_send)
 
 
-async def json_fields(request, fields):
+async def json_fields(request, fields, *, optional_booleans=()):
     if (single(request, "content-type") or "").split(";")[0].strip().lower() != "application/json":
         raise ApiError(415, "Требуется application/json.", "invalid_content_type")
     try:
         data = await request.json()
-        if not isinstance(data, dict) or data.keys() != fields.keys():
+        if (not isinstance(data, dict) or not fields.keys() <= data.keys()
+                or data.keys() - fields.keys() - set(optional_booleans)):
             raise ValueError
         if not all(isinstance(data[k], str) and 0 < len(data[k].encode()) <= limit for k, limit in fields.items()):
+            raise ValueError
+        if any(type(data.get(k, False)) is not bool for k in optional_booleans):
             raise ValueError
         return data
     except (ValueError, UnicodeError, RecursionError):
@@ -220,7 +223,8 @@ def session_result(csrf):
 
 @router.post("/auth/login")
 async def login(request: Request):
-    data = await json_fields(request, {"username": 256, "password": 1024})
+    data = await json_fields(request, {"username": 256, "password": 1024}, optional_booleans=("remember",))
+    remember = data.get("remember", False)
     try:
         client = str(exact_ip(single(request, "x-kamerton-client-ip") or ""))
     except ValueError:
@@ -229,12 +233,14 @@ async def login(request: Request):
     if slots.locked():
         raise limited()
     async with slots:
-        result = await run_in_threadpool(request.app.state.owner_store.login, client, data["username"], data["password"])
+        result = await run_in_threadpool(request.app.state.owner_store.login, client, data["username"],
+                                         data["password"], remember)
     if not result:
         raise ApiError(401, "Неверный логин или пароль.", "invalid_credentials", "authentication_error")
     token, csrf = result
     response = JSONResponse(session_result(csrf))
-    response.set_cookie(COOKIE, token, max_age=ABSOLUTE_SECONDS, secure=True, httponly=True, samesite="strict")
+    response.set_cookie(COOKIE, token, max_age=REMEMBERED_ABSOLUTE_SECONDS if remember else ABSOLUTE_SECONDS,
+                        secure=True, httponly=True, samesite="lax")
     return response
 
 
@@ -252,7 +258,7 @@ async def activity(request: Request):
 async def logout(request: Request):
     await run_in_threadpool(request.app.state.owner_store.logout, request.cookies[COOKIE])
     response = Response(status_code=204)
-    response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="strict")
+    response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="lax")
     return response
 
 
