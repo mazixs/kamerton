@@ -245,6 +245,22 @@ async def test_revocation_is_confirmed_from_list_after_proxy_loses_response(owne
     assert config["rows"][0]["revoked_at"] == NOW
 
 
+async def test_revoke_dialog_reopens_before_the_previous_close_event(owner_ui):
+    page, expect, config, origin = owner_ui
+    config["rows"] = [{"id": "1", "name": "Phone", "created_at": NOW, "revoked_at": None}]
+    await page.goto(origin + "/#api")
+    trigger = page.get_by_role("button", name="Revoke key for Phone")
+    await trigger.click()
+    dialog = page.locator("#revoke-dialog")
+    await expect(dialog).to_be_visible()
+    # Native close restores focus synchronously but dispatches close in a later task.
+    await trigger.evaluate("button => { document.querySelector('#revoke-dialog').close(); button.click() }")
+    await expect(dialog).to_be_visible()
+    await expect(page.locator("#revoke-cancel")).to_be_focused()
+    await page.locator("#revoke-confirm").click()
+    await expect(page.locator("#key-notice")).to_have_text("Key revoked.")
+
+
 async def test_key_cleanup_and_responsive_locales_in_chrome(owner_ui):
     page, expect, _, origin = owner_ui
     await page.add_init_script("Object.defineProperty(navigator, 'clipboard', {value: undefined})")
