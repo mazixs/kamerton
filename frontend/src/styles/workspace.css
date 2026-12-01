@@ -39,12 +39,6 @@
 [data-type~="sample"].pending {font-size:1rem; line-height:1.5; letter-spacing:0; color:var(--sub)}
 .dictation-history h2 {margin-block-end:.5rem}
 .dictation-history > p:empty {display:none}
-[data-layout~="history-entries"] > details {border-block-end:1px solid var(--line)}
-[data-layout~="history-entries"] > details:first-child {border-block-start:1px solid var(--line)}
-[data-layout~="history-entries"] summary {padding-block:.45rem; overflow-wrap:anywhere}
-[data-layout~="history-entries"] summary time {margin-inline-start:.55em; color:var(--sub); font-family:inherit; font-size:var(--meta); font-weight:400; white-space:nowrap}
-[data-layout~="history-entry-body"] {padding-block:0 .65rem; padding-inline-start:.9rem}
-[data-layout~="history-entry-body"] [data-layout~="actions"] {margin-block-start:.3rem}
 .history-pages {display:flex; align-items:center; gap:.4rem .65rem; flex-wrap:wrap; margin-block-start:.35rem}
 .dictaside {border-inline-start:1px solid var(--line); padding-inline-start:var(--gap); gap:1.35rem}
 .configbox {background:none; padding:0}
