@@ -1,4 +1,28 @@
 #compare-form [data-slot="native-select-wrapper"] {width:100%}
+.compare-service,.compare-progress {display:grid; gap:.625rem; min-inline-size:0; border:1px solid var(--line); padding:var(--pad); border-radius:.375rem}
+.compare-service {background:var(--tint)}
+.compare-service-state,.compare-progress-head,.compare-stop-actions {display:flex; align-items:center; flex-wrap:wrap; gap:.5rem .75rem}
+.compare-service-state span[data-state] {padding:.1rem .55rem; background:var(--paper); border:1px solid var(--line); border-radius:1rem; color:var(--ink); font-size:var(--meta)}
+.compare-service-state span[data-state="ready"] {color:var(--accent)}
+.compare-service > :is(a,button) {justify-self:start}
+.compare-service p:empty,.compare-progress-head strong:empty {display:none}
+#compare-form {display:grid; gap:1rem; min-inline-size:0}
+#compare-form[hidden],.compare-progress[hidden] {display:none}
+#compare-form .compare-controls {margin:0}
+#compare-form .filename {flex:1; min-inline-size:min(10rem,100%); overflow-wrap:anywhere}
+.compare-stop-actions {justify-content:flex-end; margin-block-start:1rem}
+#compare-stop-dialog h2 {margin-block-end:.5rem}
+.compare-progress-head {justify-content:space-between}
+.compare-timing {margin-block-start:.25rem; color:var(--sub); font-variant-numeric:tabular-nums}
+.compare-steps {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.65rem; list-style:none; padding:0; margin:.35rem 0 0}
+.compare-steps li {display:grid; align-content:start; gap:.2rem; min-inline-size:0; padding-block-start:.5rem; border-block-start:2px solid var(--line); overflow-wrap:anywhere}
+.compare-steps li[data-state="active"] {border-color:var(--accent); font-weight:650}
+.compare-steps li[data-state="done"] {border-color:var(--edge)}
+.compare-steps li[data-state="failed"] {border-color:#922b30}
+.compare-steps small {color:var(--sub); font-weight:400}
+@media(max-width:40em){
+  .compare-steps {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 #compare-results [data-slot="card-header"],
 #compare-results [data-slot="card-content"],
 #compare-results [data-slot="card-footer"] {padding-inline:0; min-inline-size:0}

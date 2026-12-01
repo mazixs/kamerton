@@ -86,7 +86,9 @@ export function createApiClient(session, { t, onUnauthorized, onKey, onSession }
       error.status = response.status
       throw error
     }
-    return response.headers.get("content-type")?.startsWith("application/json") ? response.json() : response.text()
+    const type = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase()
+    if (type === "application/x-ndjson" && headers.get("accept") === type) return response.body
+    return type === "application/json" ? response.json() : response.text()
   }
   return api
 }

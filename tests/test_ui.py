@@ -585,6 +585,7 @@ async def test_microphone_and_selected_filename_in_chrome(chrome_page, live_clie
 
 async def test_compare_switch_without_engine_restart_in_chrome(chrome_page, live_client, monkeypatch, tmp_path):
     from conftest import wait_for
+    from console import compare
     from console.state import EngineConfig
 
     page, expect = chrome_page
@@ -622,9 +623,16 @@ async def test_compare_switch_without_engine_restart_in_chrome(chrome_page, live
     await expect(toggle).to_be_checked()
     await section("compare")
     await expect(page.locator("#compare-form")).to_be_visible()
+    assert not await page.locator("[data-page='compare'] :is(a[href='#status'],a[href='#benchmarks'])").count()
+    cli_env = compare._cli_env() | {"FAKE_COMPARE_DELAY": "0.5"}
+    monkeypatch.setattr(compare, "_cli_env", lambda: cli_env.copy())
     await page.locator("#compare-file").set_input_files({"name": "comparison.wav", "mimeType": "audio/wav", "buffer": wav_bytes()})
-    await page.locator("#btn-compare").click()
+    async with page.expect_request(lambda r: r.url.endswith("/api/compare")) as compare_request:
+        await page.locator("#btn-compare").click()
+    assert (await compare_request.value).headers["accept"] == "application/x-ndjson"
+    await expect(page.locator("#compare-stage")).to_contain_text("Transcribing with")
     await expect(page.locator("#compare-results .panel")).to_have_count(2)
+    await expect(page.locator("#compare-stage")).to_have_text("Comparison complete")
     for width in (320, 390, 1440):
         await page.set_viewport_size({"width": width, "height": 844 if width < 500 else 900})
         for lang in ("ru", "en"):
@@ -643,16 +651,17 @@ async def test_compare_switch_without_engine_restart_in_chrome(chrome_page, live
     assert not supervisor.compare_enabled and supervisor.process.pid == pid
 
     # Выключение во время уже запущенного CLI закрывает только новые задания.
-    from console import compare
-
     record = tmp_path / "synthetic-compare-started.jsonl"
-    cli_env = compare._cli_env() | {"FAKE_COMPARE_RECORD": str(record), "FAKE_COMPARE_DELAY": "0.5"}
+    cli_env = compare._cli_env() | {"FAKE_COMPARE_RECORD": str(record), "FAKE_COMPARE_DELAY": "1.5"}
     monkeypatch.setattr(compare, "_cli_env", lambda: cli_env.copy())
     await section("settings")
     await toggle.check()
     await section("compare")
     await page.locator("#btn-compare").click()
     await wait_for(record.exists)
+    await section("journal")
+    await section("compare")
+    await expect(page.locator("#compare-stage")).to_contain_text("Transcribing with")
     await section("settings")
     await toggle.uncheck()
     await expect(toggle).not_to_be_checked()
@@ -660,3 +669,57 @@ async def test_compare_switch_without_engine_restart_in_chrome(chrome_page, live
     await expect(page.locator("#compare-form")).to_be_hidden()
     await expect(page.locator("#compare-results .panel")).to_have_count(2)
     assert not supervisor.compare_enabled and supervisor.process.pid == pid
+
+
+async def test_compare_requires_explicit_stop_for_mixed_models(chrome_page, live_client):
+    from console.state import EngineConfig
+
+    page, expect = chrome_page
+    live_client.app.state.settings.api_key = "ui-compare-test"
+    supervisor = live_client.app.state.supervisor
+    supervisor.set_compare_enabled(True)
+    await supervisor.deploy(EngineConfig(variant="rnnt"))
+    await page.add_init_script("localStorage.setItem('stt_console_key', 'ui-compare-test')")
+    await page.route("**/api/models?*", lambda route: route.fulfill(json={"heads": [
+        {"id": "rnnt", "runtime": "gigastt", "downloaded": True, "title": "GigaAM v3 RNN-T"},
+        {"id": "gigaam_v4_rnnt", "runtime": "gigaam_v4", "downloaded": True, "title": "GigaAM v4 RNN-T"},
+    ]}))
+    await page.goto(str(live_client.base_url) + "/#compare")
+    await expect(page.locator("#compare-stop")).to_be_visible()
+    await page.locator("#compare-file").set_input_files({"name": "comparison.wav", "mimeType": "audio/wav", "buffer": wav_bytes()})
+    await expect(page.locator("#btn-compare")).to_be_disabled()
+    await page.locator("#compare-stop").click()
+    dialog = page.get_by_role("dialog", name="Stop the working engine?")
+    await expect(dialog).to_contain_text("API transcription will be unavailable")
+    await page.keyboard.press("Escape")
+    await expect(dialog).to_be_hidden()
+    assert supervisor.process.is_running
+    await page.locator("#compare-stop").click()
+    async with page.expect_response(lambda response: response.url.endswith("/api/stop")) as stopped:
+        await dialog.get_by_role("button", name="Stop", exact=True).click()
+    assert (await stopped.value).ok
+    await expect(page.locator("#btn-compare")).to_be_enabled()
+    assert not supervisor.process.is_running
+
+
+async def test_compare_incomplete_stream_is_retryable(chrome_page, live_client):
+    from console.state import EngineConfig
+
+    page, expect = chrome_page
+    live_client.app.state.settings.api_key = "ui-compare-test"
+    supervisor = live_client.app.state.supervisor
+    supervisor.set_compare_enabled(True)
+    await supervisor.deploy(EngineConfig(variant="rnnt"))
+    await supervisor.deploy(EngineConfig(variant="e2e_rnnt"))
+    await page.add_init_script("localStorage.setItem('stt_console_key', 'ui-compare-test')")
+    await page.route("**/api/compare", lambda route: route.fulfill(
+        body='{"type":"stage","phase":"running","model_index":1,"elapsed_seconds":12,"eta_seconds":6}\n',
+        content_type="application/x-ndjson",
+    ), times=1)
+    await page.goto(str(live_client.base_url) + "/#compare")
+    await page.locator("#compare-file").set_input_files({"name": "comparison.wav", "mimeType": "audio/wav", "buffer": wav_bytes()})
+    await page.locator("#btn-compare").click()
+    await expect(page.get_by_role("alert")).to_have_text("The connection ended before a result arrived. Try again.")
+    await expect(page.locator(".compare-steps li").last).to_have_attribute("data-state", "failed")
+    await page.locator("#btn-compare").click()
+    await expect(page.locator("#compare-results .panel")).to_have_count(2)
