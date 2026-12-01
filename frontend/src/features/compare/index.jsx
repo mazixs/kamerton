@@ -150,7 +150,7 @@ export function Compare({ active }) {
       });
       const payload = await readComparison(stream, (next) => {
         if (request.current === controller) setProgress(next);
-      });
+      }, () => controller.abort());
       if (request.current !== controller) return;
       if (payload.type === "error") {
         setError({

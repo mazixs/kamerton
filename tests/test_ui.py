@@ -721,5 +721,27 @@ async def test_compare_incomplete_stream_is_retryable(chrome_page, live_client):
     await page.locator("#btn-compare").click()
     await expect(page.get_by_role("alert")).to_have_text("The connection ended before a result arrived. Try again.")
     await expect(page.locator(".compare-steps li").last).to_have_attribute("data-state", "failed")
+
+    await page.clock.install()
+    await page.evaluate("""() => {
+        const fetchNormally = window.fetch;
+        window.fetch = (url, options) => {
+            if (url !== '/api/compare') return fetchNormally(url, options);
+            window.fetch = fetchNormally;
+            const body = new ReadableStream({
+                start(controller) {
+                    const frame = JSON.stringify({type: 'stage', phase: 'preparing', model_index: null});
+                    controller.enqueue(new TextEncoder().encode(frame + '\\n'));
+                    options.signal.addEventListener('abort', () => controller.error(options.signal.reason), {once: true});
+                },
+            });
+            return Promise.resolve(new Response(body, {headers: {'content-type': 'application/x-ndjson'}}));
+        };
+    }""")
+    await page.locator("#btn-compare").click()
+    await expect(page.locator("#compare-stage")).to_have_text("Preparing audio and models")
+    await page.clock.fast_forward(45_100)
+    await expect(page.get_by_role("alert")).to_have_text("The connection ended before a result arrived. Try again.")
+
     await page.locator("#btn-compare").click()
     await expect(page.locator("#compare-results .panel")).to_have_count(2)

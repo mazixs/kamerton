@@ -105,7 +105,7 @@ export default {
   "page.status": "Service status",
   "page.journal": "Journal",
   "intro.dict": "Record a phrase or transcribe an audio file.",
-  "intro.compare": "One recording, two models. The active model stays in place.",
+  "intro.compare": "Run two models on the same recording and compare their transcripts.",
   "intro.benchmarks": "Word error rate (WER) counts substitutions, missing words and extra words per reference word. Lower is better.",
   "benchmarks.open": "Open WER benchmarks",
   "benchmarks.results": "Benchmark results",
