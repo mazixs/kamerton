@@ -107,7 +107,6 @@ export default {
   "intro.dict": "Record a phrase or transcribe an audio file.",
   "intro.compare": "Run two models on the same recording and compare their transcripts.",
   "intro.benchmarks": "Word error rate (WER) counts substitutions, missing words and extra words per reference word. Lower is better.",
-  "benchmarks.open": "Open WER benchmarks",
   "benchmarks.results": "Benchmark results",
   "benchmarks.leaderboard": "Model leaderboard",
   "benchmarks.legend": "Top three per column. The full report includes speed, server results and archived tests.",
