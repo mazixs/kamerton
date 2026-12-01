@@ -1,6 +1,7 @@
 """Изолированный профиль владельца: граница сети, учётная запись и API."""
 
 import asyncio
+import json
 import os
 import re
 import subprocess
@@ -12,6 +13,7 @@ import httpx
 import pytest
 
 from console import owner_access, owner_store
+from console.catalog import HEADS
 from console.errors import ApiError
 from console.main import create_app
 from console.state import EngineConfig
@@ -74,6 +76,30 @@ async def test_network_boundary(owner):
         assert (await internal.get("/auth/session", headers={"X-Forwarded-For": PROXY})).status_code == 403
     assert (await client.get("/")).headers["location"] == "/login"
     assert (await client.get("/static/index.html")).status_code == 401
+
+
+async def test_owner_comparison_stream_preserves_privacy_and_proxy_headers(owner):
+    client, app = owner
+    variants = {"variant_a": "rnnt", "variant_b": "e2e_rnnt"}
+    files = {"file": ("private.wav", wav_bytes(0.5))}
+    accept = {"Accept": "application/x-ndjson"}
+    rejected = await client.post("/api/compare", headers=accept, data=variants, files=files)
+    assert rejected.status_code == 401
+
+    csrf = (await login(client)).json()["csrf_token"]
+    headers = {**accept, "Origin": ORIGIN, "X-CSRF-Token": csrf}
+    assert (await client.put("/api/settings/compare", json={"enabled": True}, headers=headers)).status_code == 200
+    directory = app.state.settings.model_dir
+    directory.mkdir(exist_ok=True)
+    for variant in variants.values():
+        for name in HEADS[variant].files:
+            (directory / name).write_bytes(b"existing weights")
+    response = await client.post("/api/compare", headers=headers, data=variants, files=files)
+    assert response.status_code == 200 and response.headers["content-type"] == "application/x-ndjson"
+    assert response.headers["cache-control"] == "no-store, no-transform"
+    assert response.headers["x-accel-buffering"] == "no"
+    terminal = json.loads(response.text.splitlines()[-1])
+    assert terminal["type"] == "result" and terminal["elapsed_seconds"] >= 0
 
 
 async def test_canonical_dns_host_and_strict_origin(managed):

@@ -15,6 +15,7 @@ from conftest import wait_for, wav_bytes
 
 KEY = "comparison-test-key"
 AUTH = {"Authorization": f"Bearer {KEY}"}
+STREAM_AUTH = {**AUTH, "Accept": "application/x-ndjson"}
 FILE = "private-filename.wav"
 AUDIO = wav_bytes(0.5)
 
@@ -349,6 +350,85 @@ async def test_live_compare_rejects_busy_and_kills_on_disconnect(live_client, fa
 
     del env["FAKE_COMPARE_DELAY"]
     assert (await submit(live_client)).status_code == 200
+
+
+async def test_compare_stream_sends_stage_changes_heartbeat_and_complete_result(live_client, fake_cli, monkeypatch):
+    settings = await enable(live_client)
+    install(settings, "rnnt", "e2e_rnnt")
+    env, _ = fake_cli
+    env["FAKE_COMPARE_DELAY"] = "0.3"
+    monkeypatch.setattr(compare, "HEARTBEAT_SECONDS", 0.05)
+    metrics = live_client.app.state.metrics
+    for model in ("rnnt", "e2e_rnnt"):
+        for elapsed in (1, 2, 3):
+            metrics.record_comparison(model, 0.5, elapsed)
+    async with live_client.stream(
+        "POST", "/api/compare", headers=STREAM_AUTH,
+        data={"variant_a": "rnnt", "variant_b": "e2e_rnnt"}, files={"file": (FILE, AUDIO)},
+    ) as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/x-ndjson"
+        assert response.headers["x-accel-buffering"] == "no"
+        assert "no-store" in response.headers["cache-control"]
+        frames = [json.loads(line) async for line in response.aiter_lines()]
+
+    first = frames[0]
+    assert first["type"] == "stage" and first["phase"] == "preparing"
+    assert first["variant"] is None and first["eta_seconds"] is None
+    assert [row["model_index"] for row in frames if row.get("phase") == "running"] == sorted(
+        row["model_index"] for row in frames if row.get("phase") == "running"
+    )
+    for model_index, model in enumerate(("rnnt", "e2e_rnnt")):
+        updates = [row for row in frames if row.get("variant") == model]
+        assert len(updates) > 1, frames
+        assert all(row["model_index"] == model_index and row["phase"] == "running" for row in updates)
+        assert updates[0]["eta_seconds"] == pytest.approx(2, abs=0.1)
+        assert updates[-1]["elapsed_seconds"] >= updates[0]["elapsed_seconds"]
+    assert frames[-1]["type"] == "result"
+    assert [item["variant"] for item in frames[-1]["results"]] == ["rnnt", "e2e_rnnt"]
+    assert frames[-1]["audio_seconds"] == 0.5
+
+
+async def test_compare_stream_retains_preflight_status_and_reports_late_error(client_stopped, fake_cli, caplog):
+    settings = await enable(client_stopped)
+    error(await submit(client_stopped, headers=STREAM_AUTH), 409, "compare_model_not_downloaded")
+    install(settings, "rnnt", "e2e_rnnt")
+    env, _ = fake_cli
+    env["FAKE_COMPARE_FAIL"] = "e2e_rnnt"
+    env["FAKE_COMPARE_ERROR"] = f"{KEY} {FILE} private-transcript"
+    response = await submit(client_stopped, headers=STREAM_AUTH)
+    assert response.status_code == 200
+    frames = [json.loads(line) for line in response.text.splitlines()]
+    assert frames[-1]["type"] == "error" and frames[-1]["status"] == 502
+    assert frames[-1]["error"]["code"] == "compare_engine_error"
+    assert frames[-1]["variant"] == "e2e_rnnt" and frames[-1]["model_index"] == 1
+    assert all("results" not in frame for frame in frames)
+    failure, start = client_stopped.app.state.supervisor.journal.snapshot()[:2]
+    assert (failure["code"], start["code"]) == ("compare.failed", "compare.started")
+    assert failure["params"]["operation_id"] == start["params"]["operation_id"]
+    assert failure["params"]["reason"] == "compare_engine_error"
+    assert not any(private in response.text + caplog.text + str(failure) for private in (KEY, FILE, "private-transcript"))
+
+
+async def test_compare_stream_disconnect_reaps_current_model_before_releasing_slot(live_client, fake_cli, children):
+    settings = await enable(live_client)
+    install(settings, "rnnt", "e2e_rnnt")
+    env, records = fake_cli
+    env["FAKE_COMPARE_DELAY"] = "30"
+    async with live_client.stream(
+        "POST", "/api/compare", headers=STREAM_AUTH, data={"variant_a": "rnnt", "variant_b": "e2e_rnnt"},
+        files={"file": (FILE, AUDIO)},
+    ) as response:
+        assert response.status_code == 200
+        lines = response.aiter_lines()
+        assert json.loads(await anext(lines))["phase"] == "preparing"
+        assert json.loads(await anext(lines))["variant"] == "rnnt"
+        await wait_for(lambda: bool(records()))
+        error(await submit(live_client, headers=STREAM_AUTH), 409, "compare_busy")
+
+    await wait_for(lambda: not live_client.app.state.compare_lock.locked())
+    assert len(children) == 1 and children[0][0].returncode is not None
+    assert not Path(records()[0]["audio"]).exists()
 
 
 async def test_cancellation_while_starting_cli_reaps_it(client_stopped, fake_cli, children, monkeypatch):

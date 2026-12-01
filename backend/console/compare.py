@@ -2,22 +2,29 @@
 
 import asyncio
 import hashlib
+import io
 import json
+import logging
 import math
 import os
 import shutil
 import stat
 import tempfile
 import time
-from contextlib import AsyncExitStack, suppress
+import wave
+from collections.abc import AsyncIterator, Coroutine
+from contextlib import AsyncExitStack, aclosing, suppress
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
 from starlette.datastructures import FormData, UploadFile
 from starlette.exceptions import HTTPException
-from starlette.types import Message
+from starlette.types import Message, Receive, Scope, Send
 
 from .audio_decode import decode_audio
 from .auth import require_api_key
@@ -26,14 +33,50 @@ from .engine import (
     EngineProcess, EngineStartupError, build_compare_argv, runtime_available, wait_uninterrupted,
 )
 from .errors import ApiError
+from .journal import EventJournal
+from .metrics import Metrics
 from .proxy import parse_upload
 from .settings import Settings
 from .state import EngineConfig
+from .webminfo import webm_duration_seconds
 
 router = APIRouter(prefix="/api", dependencies=[Depends(require_api_key)])
 UPLOAD_TIMEOUT = 60.0
 COMPARE_TIMEOUT = 120.0
 ALTERNATE_COMPARE_TIMEOUT = 3600.0
+HEARTBEAT_SECONDS = 5.0
+STREAM_MEDIA_TYPE = "application/x-ndjson"
+LOGGER = logging.getLogger("console.compare")
+
+
+@dataclass(frozen=True)
+class _Stage:
+    model_index: int | None = None
+    variant: str | None = None
+    estimate: float | None = None
+    started: float = 0
+
+
+class _Progress:
+    def __init__(self) -> None:
+        self.started = time.monotonic()
+        self.current = _Stage(started=self.started)
+        self.pending: asyncio.Queue[_Stage] = asyncio.Queue(maxsize=3)
+        self.pending.put_nowait(self.current)
+
+    def running(self, model_index: int, variant: str, estimate: float | None) -> None:
+        self.current = _Stage(model_index, variant, estimate, time.monotonic())
+        self.pending.put_nowait(self.current)
+
+    def frame(self, stage: _Stage) -> dict[str, Any]:
+        now = time.monotonic()
+        remaining = stage.estimate - (now - stage.started) if stage.estimate is not None else None
+        return {
+            "type": "stage", "phase": "preparing" if stage.variant is None else "running",
+            "model_index": stage.model_index, "variant": stage.variant,
+            "eta_seconds": round(remaining, 1) if remaining is not None and remaining > 0 else None,
+            "elapsed_seconds": round(now - self.started, 1),
+        }
 
 
 class _UploadAborted(OSError):
@@ -152,7 +195,8 @@ async def _run_head(
     process = None
     try:
         process = await asyncio.shield(spawn)
-        if await process.wait() != 0:
+        if (code := await process.wait()) != 0:
+            LOGGER.warning("comparison CLI failed variant=%s exit_code=%d", variant, code)
             raise ValueError("gigastt transcribe failed")
         elapsed = round(time.perf_counter() - started, 3)
     finally:
@@ -176,10 +220,24 @@ def _copy_audio(upload: UploadFile, audio: Path) -> None:
         shutil.copyfileobj(upload.file, target, length=1024 * 1024)
 
 
+def _estimate_audio_seconds(audio: Path) -> float | None:
+    # Читаем ограниченный фрагмент для оценки. Распознавание принимает исходный файл.
+    limit = 2 * 1024 * 1024
+    with audio.open("rb") as source:
+        prefix = source.read(limit + 1)
+    with suppress(EOFError, wave.Error):
+        with wave.open(io.BytesIO(prefix), "rb") as wav:
+            if wav.getframerate() > 0:
+                return wav.getnframes() / wav.getframerate()
+    return webm_duration_seconds(prefix) if len(prefix) <= limit else None
+
+
 async def _compare_alternate(
     settings: Settings, audio: Path, variant: str,
 ) -> tuple[dict[str, str | float], float]:
-    process = EngineProcess(settings)
+    process = EngineProcess(settings, on_exit=lambda code: LOGGER.warning(
+        "comparison worker exited variant=%s exit_code=%d", variant, code,
+    ))
     started = time.perf_counter()
     spawn = asyncio.create_task(process.start(EngineConfig(variant=variant)))
     try:
@@ -197,6 +255,10 @@ async def _compare_alternate(
                     data={"response_format": "verbose_json"},
                     files={"file": (upload_path.name, source, "application/octet-stream")},
                 )
+            if response.status_code == 400:
+                raise ApiError(400, "Движок не смог прочитать аудиофайл.", "invalid_audio")
+            if response.status_code == 413:
+                raise ApiError(413, "Файл превышает лимит движка.", "compare_audio_limit")
             response.raise_for_status()
             body = response.json()
         duration = float(body["duration"])
@@ -209,17 +271,16 @@ async def _compare_alternate(
             with suppress(OSError, EngineStartupError):
                 await wait_uninterrupted(spawn)
         finally:
-            await process.stop()
+            await process.stop(timeout=3)
 
 
-async def _run_comparison(settings: Settings, upload: UploadFile, a: str, b: str) -> dict[str, Any]:
+async def _run_comparison(
+    settings: Settings, upload: UploadFile, a: str, b: str, progress: _Progress, metrics: Metrics,
+) -> dict[str, Any]:
     try:
         alternate = any(HEADS[variant].runtime != "gigastt" for variant in (a, b))
         async with asyncio.timeout(ALTERNATE_COMPARE_TIMEOUT if alternate else COMPARE_TIMEOUT):
             source = settings.model_dir.resolve()
-            if not all(is_downloaded(variant, source) for variant in (a, b)):
-                raise ApiError(409, "Сначала скачайте обе модели.", "compare_model_not_downloaded")
-
             root = _temp_root(settings)
             root.mkdir(mode=0o700, exist_ok=True)
             _is_private_root(root)
@@ -229,7 +290,12 @@ async def _run_comparison(settings: Settings, upload: UploadFile, a: str, b: str
                 await upload.close()
                 results = []
                 audio_seconds = None
-                for variant in (a, b):
+                estimated_seconds = await wait_uninterrupted(asyncio.create_task(asyncio.to_thread(
+                    _estimate_audio_seconds, audio,
+                )))
+                for index, variant in enumerate((a, b)):
+                    progress.running(index, variant, metrics.estimate_comparison(variant, audio_seconds or estimated_seconds))
+                    LOGGER.info("comparison model started variant=%s index=%d", variant, index)
                     if HEADS[variant].runtime != "gigastt":
                         result, duration = await _compare_alternate(settings, audio, variant)
                     else:
@@ -240,29 +306,45 @@ async def _run_comparison(settings: Settings, upload: UploadFile, a: str, b: str
                                 settings, audio, model_dir, variant, Path(work) / "result.json",
                             )
                     results.append(result)
+                    metrics.record_comparison(variant, duration, result["elapsed"])
                     if audio_seconds is None:
                         audio_seconds = duration
                 return {"results": results, "audio_seconds": audio_seconds}
     except TimeoutError:
         raise ApiError(504, "Сравнение не завершилось вовремя.", "compare_timeout", "server_error") from None
-    except (OSError, ValueError, OverflowError, KeyError, TypeError, httpx.HTTPError, EngineStartupError):
+    except (OSError, ValueError, OverflowError, KeyError, TypeError, httpx.HTTPError, EngineStartupError) as exc:
+        LOGGER.warning("comparison inference failed error_type=%s", type(exc).__name__)
         raise ApiError(502, "Не удалось сравнить модели.", "compare_engine_error", "server_error") from None
 
 
-async def _wait_for_disconnect(request: Request) -> None:
-    while (await request.receive())["type"] != "http.disconnect":
+async def _wait_for_disconnect(receive: Receive) -> None:
+    while (await receive())["type"] != "http.disconnect":
         pass
 
 
-@router.post("/compare")
-async def compare_models(request: Request) -> dict[str, Any]:
-    """Сравнить две головы (`file`, `variant_a`, `variant_b` в multipart).
+async def _cancel_task(task: asyncio.Task) -> None:
+    if not task.done():
+        task.cancel()
+    await wait_uninterrupted(asyncio.gather(task, return_exceptions=True))
 
-    `elapsed` — секунды от запуска отдельного CLI до его завершения, включая
-    загрузку модели, декодирование аудио, распознавание и запись результата.
-    Передача файла и подготовка временного каталога не входят в замер.
-    """
-    settings: Settings = request.app.state.settings
+
+async def _while_connected[T](operation: Coroutine[Any, Any, T], receive: Receive) -> T:
+    work = asyncio.create_task(operation)
+    disconnect = asyncio.create_task(_wait_for_disconnect(receive))
+    try:
+        done, _ = await asyncio.wait((work, disconnect), return_when=asyncio.FIRST_COMPLETED)
+        if work in done:
+            return work.result()
+        disconnect.result()
+        raise _disconnected()
+    finally:
+        for task in (work, disconnect):
+            if not task.done():
+                task.cancel()
+        await wait_uninterrupted(asyncio.gather(work, disconnect, return_exceptions=True))
+
+
+async def _comparison_slot(request: Request) -> AsyncIterator[tuple[AsyncExitStack, int]]:
     supervisor = request.app.state.supervisor
     if not supervisor.compare_enabled:
         raise _disabled()
@@ -272,43 +354,153 @@ async def compare_models(request: Request) -> dict[str, Any]:
     lock: asyncio.Lock = request.app.state.compare_lock
     if lock.locked():
         raise ApiError(409, "Сравнение уже выполняется.", "compare_busy")
-
     async with lock, AsyncExitStack() as stack:
-        upload, fields = await _read_audio(request, stack)
-        if not supervisor.compare_enabled or supervisor.compare_epoch != epoch:
-            raise _disabled()
-        a, b = fields.get("variant_a", ""), fields.get("variant_b", "")
-        del fields
-        if not a or not b:
-            raise ApiError(400, "Укажите обе модели.", "compare_missing_variant")
-        if not isinstance(a, str) or not isinstance(b, str) or a not in HEADS or b not in HEADS:
-            raise ApiError(400, "Неизвестная модель для сравнения.", "compare_unknown_variant")
-        if a == b:
-            raise ApiError(400, "Выберите разные модели.", "compare_same_variant")
-        if not all(runtime_available(settings, variant) for variant in (a, b)):
-            raise ApiError(409, "Движок выбранной модели не установлен.", "runtime_unavailable")
-        if upload.size == 0:
-            raise ApiError(400, "Аудиофайл пуст.", "compare_empty_file")
-        current = supervisor.current
-        if current and (settings.compare_single_engine or any(
-            HEADS[variant].runtime != "gigastt" for variant in (a, b, current.variant)
-        )):
-            raise ApiError(409, "Сначала остановите рабочий движок.", "compare_stop_engine")
+        yield stack, epoch
 
-        work = supervisor.begin_comparison(lambda: _run_comparison(settings, upload, a, b))
-        if work is None:
-            raise _engine_busy()
-        disconnect = asyncio.create_task(_wait_for_disconnect(request))
-        try:
-            done, _ = await asyncio.wait((work, disconnect), return_when=asyncio.FIRST_COMPLETED)
-            if work in done:
-                if work.cancelled():
-                    raise ApiError(409, "Сравнение прервано для запуска движка.", "compare_preempted")
-                return work.result()
-            disconnect.result()
-            raise _disconnected()
-        finally:
-            for task in (work, disconnect):
-                if not task.done():
-                    task.cancel()
-            await wait_uninterrupted(asyncio.gather(work, disconnect, return_exceptions=True))
+
+def _reject_running_engine(request: Request, a: str, b: str) -> None:
+    settings: Settings = request.app.state.settings
+    current = request.app.state.supervisor.current
+    if current and (settings.compare_single_engine or any(
+        HEADS[variant].runtime != "gigastt" for variant in (a, b, current.variant)
+    )):
+        raise ApiError(409, "Сначала остановите рабочий движок.", "compare_stop_engine")
+
+
+async def _result(work: asyncio.Task) -> dict[str, Any]:
+    try:
+        # Отмена соединения обрабатывается в `_comparison_slot`, в порядке stack.
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        if not work.cancelled():
+            raise
+        raise ApiError(409, "Сравнение прервано для запуска движка.", "compare_preempted") from None
+
+
+async def _tracked_comparison(
+    settings: Settings, upload: UploadFile, a: str, b: str, progress: _Progress, metrics: Metrics, journal: EventJournal,
+) -> dict[str, Any]:
+    operation_id = uuid4()
+    journal.record("compare.started", operation_id, variant_a=a, variant_b=b)
+    LOGGER.info("comparison started variants=%s,%s", a, b)
+
+    def record(code: str, **params: object) -> None:
+        journal.record(code, operation_id, variant_a=a, variant_b=b, variant=progress.current.variant,
+                       elapsed_ms=round((time.monotonic() - progress.started) * 1000), **params)
+
+    try:
+        outcome = await _run_comparison(settings, upload, a, b, progress, metrics)
+    except ApiError as exc:
+        record("compare.failed", reason=exc.code)
+        LOGGER.warning("comparison failed variants=%s,%s variant=%s code=%s", a, b, progress.current.variant, exc.code)
+        raise
+    except asyncio.CancelledError:
+        record("compare.cancelled")
+        LOGGER.info("comparison cancelled variants=%s,%s variant=%s", a, b, progress.current.variant)
+        raise
+    except Exception as exc:
+        # Не записываем исключение стороннего движка: там могут быть данные записи.
+        record("compare.failed", reason="compare_engine_error")
+        LOGGER.error("comparison failed variants=%s,%s error_type=%s", a, b, type(exc).__name__)
+        raise ApiError(502, "Не удалось сравнить модели.", "compare_engine_error", "server_error") from None
+    record("compare.done")
+    LOGGER.info("comparison finished variants=%s,%s elapsed=%.3f", a, b, time.monotonic() - progress.started)
+    return outcome
+
+
+async def _stream_frames(work: asyncio.Task, progress: _Progress) -> AsyncIterator[bytes]:
+    def frame(payload: dict[str, Any]) -> bytes:
+        return (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+
+    while not work.done() or not progress.pending.empty():
+        if not progress.pending.empty():
+            stage = progress.pending.get_nowait()
+        else:
+            ready = asyncio.create_task(progress.pending.get())
+            try:
+                done, _ = await asyncio.wait((work, ready), timeout=HEARTBEAT_SECONDS,
+                                             return_when=asyncio.FIRST_COMPLETED)
+                if ready in done:
+                    stage = ready.result()
+                elif work in done:
+                    continue
+                else:
+                    stage = progress.current
+            finally:
+                await _cancel_task(ready)
+        yield frame(progress.frame(stage))
+
+    try:
+        result = await _result(work)
+        yield frame({"type": "result", "elapsed_seconds": round(time.monotonic() - progress.started, 1), **result})
+    except ApiError as exc:
+        current = progress.current
+        yield frame({
+            "type": "error", "status": exc.status, "model_index": current.model_index, "variant": current.variant,
+            "elapsed_seconds": round(time.monotonic() - progress.started, 1),
+            "error": {"message": exc.message, "type": exc.type, "param": exc.param, "code": exc.code},
+        })
+
+
+class _ComparisonResponse(StreamingResponse):
+    def __init__(self, work: asyncio.Task, progress: _Progress) -> None:
+        self.frames = _stream_frames(work, progress)
+        super().__init__(self.frames, media_type=STREAM_MEDIA_TYPE, headers={
+            "Cache-Control": "no-store, no-transform", "Vary": "Accept", "X-Accel-Buffering": "no",
+        })
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # Слушаем disconnect независимо от версии ASGI. На соединении всегда один читатель.
+        async with aclosing(self.frames):
+            try:
+                await _while_connected(self.stream_response(send), receive)
+            except OSError:
+                return
+            except ApiError as exc:
+                if exc.code != "compare_disconnected":
+                    raise
+
+
+@router.post("/compare", response_model=None)
+async def compare_models(
+    request: Request,
+    slot: Annotated[tuple[AsyncExitStack, int], Depends(_comparison_slot, scope="request")],
+) -> dict[str, Any] | StreamingResponse:
+    """Сравнить две головы из multipart. `Accept: application/x-ndjson` включает ход работы.
+
+    `elapsed` включает старт изолированной модели, декодирование и распознавание.
+    Передача файла и подготовка временного каталога не входят в замер.
+    """
+    stack, epoch = slot
+    settings: Settings = request.app.state.settings
+    supervisor = request.app.state.supervisor
+    upload, fields = await _read_audio(request, stack)
+    if not supervisor.compare_enabled or supervisor.compare_epoch != epoch:
+        raise _disabled()
+    a, b = fields.get("variant_a", ""), fields.get("variant_b", "")
+    if not a or not b:
+        raise ApiError(400, "Укажите обе модели.", "compare_missing_variant")
+    if not isinstance(a, str) or not isinstance(b, str) or a not in HEADS or b not in HEADS:
+        raise ApiError(400, "Неизвестная модель для сравнения.", "compare_unknown_variant")
+    if a == b:
+        raise ApiError(400, "Выберите разные модели.", "compare_same_variant")
+    if not all(runtime_available(settings, variant) for variant in (a, b)):
+        raise ApiError(409, "Движок выбранной модели не установлен.", "runtime_unavailable")
+    if upload.size == 0:
+        raise ApiError(400, "Аудиофайл пуст.", "compare_empty_file")
+    if not supervisor.comparison_allowed:
+        raise _engine_busy()
+    _reject_running_engine(request, a, b)
+    if not all(is_downloaded(variant, settings.model_dir.resolve()) for variant in (a, b)):
+        raise ApiError(409, "Сначала скачайте обе модели.", "compare_model_not_downloaded")
+
+    progress = _Progress()
+    work = supervisor.begin_comparison(lambda: _tracked_comparison(
+        settings, upload, a, b, progress, request.app.state.metrics, supervisor.journal,
+    ))
+    if work is None:
+        raise _engine_busy()
+    stack.push_async_callback(_cancel_task, work)
+    if request.headers.get("accept", "").strip().lower() == STREAM_MEDIA_TYPE:
+        return _ComparisonResponse(work, progress)
+    return await _while_connected(_result(work), request.receive)
