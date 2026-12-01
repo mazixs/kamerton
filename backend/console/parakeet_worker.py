@@ -16,7 +16,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from .audio_decode import RATE, decode_audio
-from .catalog import has_weight, head_directory
+from .catalog import head_directory
+from .diarization import DEFAULT_DIARIZER, diarize_pyannote, has_sherpa_diarization, requested_diarizer, weights_present
 from .engine import wait_uninterrupted
 from .errors import ApiError, api_error_handler
 from .model_assets import ALTERNATE_ASSETS, DIARIZATION, SILERO
@@ -270,9 +271,11 @@ def create_worker(engine: SpeechEngine, settings: Settings) -> FastAPI:
             if not isinstance(language, str) or not language.isascii() or len(language) > 16:
                 raise ApiError(400, "Некорректный код языка.", "unsupported_language")
             diarize = format_ == "diarized_json"
-            if diarize and diarize_audio is None:
+            requested = requested_diarizer(form) if diarize else None
+            diarizer = (requested or DEFAULT_DIARIZER) if diarize else None
+            if diarizer and (diarize_audio is None or (diarizer != DEFAULT_DIARIZER and not has_sherpa_diarization())):
                 raise ApiError(400, "Движок не поддерживает диаризацию.", "diarization_unsupported")
-            if diarize and not has_weight(engine.directory / DIARIZATION.name, DIARIZATION.size):
+            if diarizer and not weights_present(engine.directory, diarizer):
                 raise ApiError(409, "Сначала установите модель диаризации.", "diarization_not_installed")
 
             progress_id = request.headers.get("X-Kamerton-Progress")
@@ -302,7 +305,8 @@ def create_worker(engine: SpeechEngine, settings: Settings) -> FastAPI:
                         ]
                         if diarize and duration:
                             report("diarizing")
-                            timeline = diarize_audio(wav)
+                            timeline = (diarize_audio(wav) if diarizer == DEFAULT_DIARIZER
+                                        else diarize_pyannote(engine.directory, wav))
                             result["speaker_segments"] = timeline
                             result["segments"] = speaker_utterances(result.get("words", []), timeline)
                     except RuntimeError as exc:
@@ -322,6 +326,8 @@ def create_worker(engine: SpeechEngine, settings: Settings) -> FastAPI:
             payload.update({"duration": duration, "words": result["words"]})
         if diarize:
             payload.update({"segments": result.get("segments", []), "speaker_segments": result.get("speaker_segments", [])})
+            if requested is not None:
+                payload["diarizer"] = diarizer
         return JSONResponse(payload)
 
     return app

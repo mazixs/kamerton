@@ -55,9 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
-            pending = [restore, *app.state.deploy_tasks]
-            if app.state.diarization_task is not None:
-                pending.append(app.state.diarization_task)
+            pending = [restore, *app.state.deploy_tasks, *app.state.diarization_tasks.values()]
             for task in pending:
                 task.cancel()
             try:
@@ -92,7 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.state.compare_lock = asyncio.Lock()
     app.state.diarization_lock = asyncio.Lock()
-    app.state.diarization_task = None
+    app.state.diarization_tasks = {}
     app.state.diarization_status = {}
     app.state.deploy_tasks = set()
 

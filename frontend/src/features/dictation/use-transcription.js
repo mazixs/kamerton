@@ -39,7 +39,7 @@ export function useTranscription({ api, status, subscribe, refreshStatus, onResu
     setView({ ...INITIAL_RESULT, message });
   }
 
-  async function submit(blob, filename, { source = "file", diarize = false } = {}) {
+  async function submit(blob, filename, { source = "file", diarizer = null } = {}) {
     if (!blob || request.current || status?.status !== "ready") return;
     const controller = new AbortController();
     const id = window.crypto?.randomUUID?.();
@@ -49,15 +49,18 @@ export function useTranscription({ api, status, subscribe, refreshStatus, onResu
     form.append("file", blob, filename);
     form.append("source", source);
     if (id) form.append("progress_id", id);
-    const install = diarize && !status.diarization_installed;
+    const install = diarizer && diarizer.status !== "installed";
     setView({ ...INITIAL_RESULT, stage: install ? "diarization_download" : "upload" });
     try {
       if (install) {
-        await api("/api/models/diarization", { method: "POST", signal: controller.signal });
+        await api(`/api/models/diarization/${diarizer.id}`, { method: "POST", signal: controller.signal });
         if (request.current !== active) return;
         setView({ ...INITIAL_RESULT, stage: "upload" });
       }
-      if (diarize) form.append("response_format", "diarized_json");
+      if (diarizer) {
+        form.append("response_format", "diarized_json");
+        form.append("diarizer", diarizer.id);
+      }
       const result = await api("/api/test", { method: "POST", body: form, signal: controller.signal });
       if (request.current === active) {
         setView({ ...INITIAL_RESULT, result });
