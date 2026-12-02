@@ -240,6 +240,8 @@ export default {
   "compare.first": "Первая модель",
   "compare.second": "Вторая модель",
   "compare.run": "Сравнить модели",
+  "compare.readTranscript": "Читать расшифровку",
+  "compare.transcriptPage": "Страница расшифровки",
   "compare.noFile": "Аудиофайл не выбран",
   "compare.engineChanging": "Идёт развёртывание движка. Дождитесь его завершения перед сравнением.",
   "compare.catalogLoading": "Загрузка каталога моделей…",

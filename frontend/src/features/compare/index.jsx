@@ -1,15 +1,14 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useConsole } from "@/app/use-console";
-import { CopyButton } from "@/components/copy-button";
 import { Heading, Layout, Paragraph } from "@/components/native/layout";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { diffTokens } from "./diff.js";
+import { ComparisonResult } from "./result";
 import { COMPARE_STREAM, readComparison } from "./stream.js";
 import "./compare.css";
 
@@ -24,9 +23,10 @@ export function Compare({ active }) {
   const [stopError, setStopError] = useState(null);
   const request = useRef(null);
   const submit = useRef(null);
+  const fileInput = useRef(null);
   const stopDialog = useRef(null);
   const stopPending = useRef(false);
-  const focusAfterPick = useRef(false);
+  const focusNext = useRef(false);
   const keptRunningInSettings = useRef(false);
   const busy = progress !== null && !outcome && !error;
 
@@ -85,11 +85,13 @@ export function Compare({ active }) {
   }, [status?.compare_enabled]);
 
   useEffect(() => {
-    if (focusAfterPick.current) {
-      focusAfterPick.current = false;
-      if (active && available && !stopFirst && !busy) submit.current?.focus();
+    if (!active || !enabled || catalog === "error") focusNext.current = false;
+    if (focusNext.current && available && !stopFirst && !busy && !stopping) {
+      const restore = focusNext.current === "restore";
+      focusNext.current = false;
+      if (!restore || document.activeElement === document.body) (file ? submit : fileInput).current?.focus();
     }
-  }, [active, available, busy, file, stopFirst]);
+  }, [active, available, busy, catalog, enabled, file, stopFirst, stopping]);
 
   function choose(index, id) {
     const [a, b] = [first?.id, second?.id];
@@ -101,18 +103,23 @@ export function Compare({ active }) {
 
   function chooseFile(event) {
     const picked = event.target.files[0] || null;
-    focusAfterPick.current = Boolean(picked);
+    focusNext.current = Boolean(picked) && !stopFirst;
     setFile(picked);
     setOutcome(null);
     setError(null);
     setProgress(null);
   }
 
+  function rememberFocusDuringRefresh(event) {
+    // A background catalog refresh can briefly hide the form after stopping.
+    if (!event.relatedTarget && event.currentTarget.closest("form[hidden]")) focusNext.current = "restore";
+  }
+
   function cancel() {
     request.current?.abort();
     request.current = null;
     setError({ key: "compare.cancelled" });
-    focusAfterPick.current = true;
+    focusNext.current = true;
   }
 
   async function stop() {
@@ -124,7 +131,7 @@ export function Compare({ active }) {
       await api("/api/stop", { method: "POST" });
       setError(null);
       setProgress(null);
-      focusAfterPick.current = Boolean(file);
+      focusNext.current = true;
     } catch (failure) {
       setStopError(failure);
     } finally {
@@ -228,12 +235,12 @@ export function Compare({ active }) {
         <Layout variant="actions compare-controls">
           <label className={cn("filepick", !file && "primary")} id="compare-picker">
             <span id="compare-pick-label">{t(file ? "compare.change" : "btn.file")}</span>
-            <Input id="compare-file" type="file" accept="audio/*,.wav,.webm,.opus,.mp3,.ogg,.flac,.m4a" disabled={busy}
+            <Input ref={fileInput} id="compare-file" type="file" accept="audio/*,.wav,.webm,.opus,.mp3,.ogg,.flac,.m4a" disabled={busy}
               aria-labelledby="compare-pick-label" aria-describedby={hasDurationLimit ? "compare-duration" : undefined}
-              onChange={chooseFile} required />
+              onChange={chooseFile} onBlur={rememberFocusDuringRefresh} required />
           </label>
           <span className="filename" id="compare-name">{file?.name || t("compare.noFile")}</span>
-          <Button ref={submit} type="submit" id="btn-compare" disabled={!available || busy || stopping || !file || stopFirst}>
+          <Button ref={submit} type="submit" id="btn-compare" onBlur={rememberFocusDuringRefresh} disabled={!available || busy || stopping || !file || stopFirst}>
             {t("compare.run")}
           </Button>
         </Layout>
@@ -302,29 +309,5 @@ function ComparisonProgress({ progress, busy, outcome, error, summary, cancel, t
         </ol>
       )}
     </div>
-  );
-}
-
-function ComparisonResult({ result, change, index, title, t, active }) {
-  const target = `comparison-${index}`;
-  return (
-    <Card className="panel stack">
-      <CardHeader>
-        <CardDescription>{t(index ? "compare.second" : "compare.first")}</CardDescription>
-        <CardTitle><Heading level={2}>{title}</Heading></CardTitle>
-      </CardHeader>
-      <CardContent className="compare-result-content">
-        <code>{result.variant}</code>
-        <Paragraph variant="sample" id={target}>
-          {change?.length ? change.map(({ text, changed }, ordinal) =>
-            changed ? <mark key={ordinal}>{text}</mark> : <Fragment key={ordinal}>{text}</Fragment>
-          ) : result.text || t("test.empty")}
-        </Paragraph>
-        <Paragraph variant="help">{t("compare.elapsed", { value: result.elapsed.toFixed(2) })}</Paragraph>
-      </CardContent>
-      <CardFooter>
-        <CopyButton t={t} target={target} className="copy" value={result.text} active={active} />
-      </CardFooter>
-    </Card>
   );
 }

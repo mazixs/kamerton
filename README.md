@@ -77,6 +77,10 @@ Both HTTPS routes support an owner login and separate, revocable API keys for ap
   external punctuation, ITN, VAD and the glossary are off. Other engines use their
   own processing.
 
+  Long results show a preview for each model. Open **Read transcript** to read
+  by page or jump to the last page. **Copy** copies that model's full transcript.
+  [Mobile example](docs/comparison-long-transcripts.png)
+
 [Screenshot: two models transcribing the same recording](docs/console-compare.png)
 
 ## Which model to pick
