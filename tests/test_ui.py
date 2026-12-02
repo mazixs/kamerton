@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 import re
 from pathlib import Path
@@ -676,7 +677,8 @@ async def test_compare_switch_without_engine_restart_in_chrome(chrome_page, live
     assert not supervisor.compare_enabled and supervisor.process.pid == pid
 
 
-async def test_compare_requires_explicit_stop_for_mixed_models(chrome_page, live_client):
+@pytest.mark.parametrize("with_file", [True, False])
+async def test_compare_requires_explicit_stop_for_mixed_models(chrome_page, live_client, with_file):
     from console.state import EngineConfig
 
     page, expect = chrome_page
@@ -697,7 +699,8 @@ async def test_compare_requires_explicit_stop_for_mixed_models(chrome_page, live
     await page.locator("#model-b").select_option("parakeet_tdt_v3")
     await expect(page.locator("#compare-duration")).to_contain_text("up to 30 minutes")
     await page.locator("#model-b").select_option("gigaam_v4_rnnt")
-    await page.locator("#compare-file").set_input_files({"name": "comparison.wav", "mimeType": "audio/wav", "buffer": wav_bytes()})
+    if with_file:
+        await page.locator("#compare-file").set_input_files({"name": "comparison.wav", "mimeType": "audio/wav", "buffer": wav_bytes()})
     await expect(page.locator("#btn-compare")).to_be_disabled()
     await page.locator("#compare-stop").click()
     dialog = page.get_by_role("dialog", name="Stop the working engine?")
@@ -711,8 +714,54 @@ async def test_compare_requires_explicit_stop_for_mixed_models(chrome_page, live
     async with page.expect_response(lambda response: response.url.endswith("/api/stop")) as stopped:
         await dialog.get_by_role("button", name="Stop", exact=True).click()
     assert (await stopped.value).ok
-    await expect(page.locator("#btn-compare")).to_be_enabled()
+    await expect(page.locator("#btn-compare" if with_file else "#compare-file")).to_be_focused()
     assert not supervisor.process.is_running
+
+
+async def test_compare_long_transcripts_keep_both_actions_and_full_text(chrome_page, live_client):
+    page, expect = chrome_page
+    live_client.app.state.settings.api_key = "ui-compare-test"
+    live_client.app.state.supervisor.set_compare_enabled(True)
+    await page.set_viewport_size({"width": 390, "height": 844})
+    await page.add_init_script("""localStorage.setItem('stt_console_key', 'ui-compare-test');
+        Object.defineProperty(navigator, 'clipboard', {value: {writeText: async value => { window.copied = value; }}})""")
+    models = [{"id": name, "runtime": "gigastt", "downloaded": True, "title": name} for name in ("rnnt", "e2e_rnnt")]
+    await page.route("**/api/models?*", lambda route: route.fulfill(json={"heads": models}))
+    tail = " длинная запись" * 9000 + " конец"
+    texts = ["первый" + tail, "второй" + tail]
+    frame = {"type": "result", "results": [
+        {"variant": model["id"], "elapsed": 1, "text": text} for model, text in zip(models, texts)
+    ]}
+    await page.route("**/api/compare", lambda route: route.fulfill(content_type="application/x-ndjson",
+                                                                   body=json.dumps(frame, ensure_ascii=False) + "\n"))
+    await page.goto(str(live_client.base_url) + "/#compare")
+    await page.locator("#compare-file").set_input_files({"name": "comparison.wav", "mimeType": "audio/wav", "buffer": wav_bytes()})
+    await page.locator("#btn-compare").click()
+    await expect(page.locator("#compare-results mark")).to_have_text(["первый", "второй"])
+    cards = page.locator("#compare-results .panel")
+    for index, text in enumerate(texts):
+        card = cards.nth(index)
+        read = card.get_by_role("button", name="Read transcript")
+        copy = card.get_by_role("button", name="Copy", exact=True)
+        assert await copy.evaluate("""button => button.getBoundingClientRect().bottom
+            - document.querySelector('#compare-results').getBoundingClientRect().top < 2 * window.innerHeight""")
+        await copy.click()
+        assert await page.evaluate("window.copied") == text
+        await read.click()
+        dialog = page.get_by_role("dialog", name=models[index]["title"], exact=True)
+        body = dialog.get_by_role("region")
+        await expect(body.locator("mark")).to_have_text(text.split()[0])
+        pages = dialog.get_by_role("combobox", name="Transcript page")
+        count = await pages.locator("option").count()
+        assert count > 2
+        all_pages = []
+        for number in range(count):
+            await pages.select_option(str(number))
+            all_pages.append(await body.text_content())
+        assert "".join(all_pages) == text
+        await expect(dialog.get_by_role("button", name="Next")).to_be_disabled()
+        await page.keyboard.press("Escape")
+        await expect(read).to_be_focused()
 
 
 async def test_compare_incomplete_stream_is_retryable(chrome_page, live_client):

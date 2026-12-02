@@ -10,8 +10,8 @@ export function diffTokens(textA, textB) {
   let end = 0;
   while (start < n && start < m && a[start] === b[start]) start++;
   while (end < n - start && end < m - start && a[n - 1 - end] === b[m - 1 - end]) end++;
-  const rows = n - start;
-  const cols = m - start;
+  const rows = n - start - end;
+  const cols = m - start - end;
   if ((rows + 1) * (cols + 1) > 1_000_000) return null;
   const sameA = new Uint8Array(n);
   const sameB = new Uint8Array(m);

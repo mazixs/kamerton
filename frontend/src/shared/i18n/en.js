@@ -238,6 +238,8 @@ export default {
   "compare.first": "First model",
   "compare.second": "Second model",
   "compare.run": "Compare models",
+  "compare.readTranscript": "Read transcript",
+  "compare.transcriptPage": "Transcript page",
   "compare.noFile": "No audio file selected",
   "compare.engineChanging": "The engine is being deployed. Wait for deployment to finish before comparing models.",
   "compare.catalogLoading": "Reading the model catalog…",
