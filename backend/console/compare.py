@@ -26,7 +26,7 @@ from starlette.datastructures import FormData, UploadFile
 from starlette.exceptions import HTTPException
 from starlette.types import Message, Receive, Scope, Send
 
-from .audio_decode import comparison_audio_limit, decode_audio
+from .audio_decode import comparison_audio_limit, decode_command, decoded_duration
 from .auth import require_api_key
 from .catalog import HEADS, head_directory, is_downloaded
 from .engine import (
@@ -232,6 +232,30 @@ def _estimate_audio_seconds(audio: Path) -> float | None:
     return webm_duration_seconds(prefix) if len(prefix) <= limit else None
 
 
+async def _prepare_pair(audio: Path, variants: tuple[str, str]) -> float | None:
+    limits = [limit for variant in variants if (limit := comparison_audio_limit(variant)) is not None]
+    if not limits:
+        return await wait_uninterrupted(asyncio.create_task(asyncio.to_thread(_estimate_audio_seconds, audio)))
+
+    limit = min(limits)
+    wav = audio.with_suffix(".wav")
+    spawn = asyncio.create_task(asyncio.create_subprocess_exec(
+        *decode_command(audio, wav, limit), stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+    ))
+    try:
+        async with asyncio.timeout(90):
+            process = await asyncio.shield(spawn)
+            if await process.wait() != 0:
+                raise ApiError(400, "Не удалось прочитать аудиофайл.", "invalid_audio")
+        duration = decoded_duration(wav, limit)
+    finally:
+        await wait_uninterrupted(asyncio.create_task(_kill_and_reap(spawn)))
+    if all(HEADS[variant].runtime != "whisper" for variant in variants):
+        wav.unlink()
+    return duration
+
+
 async def _compare_alternate(
     settings: Settings, audio: Path, variant: str,
 ) -> tuple[dict[str, str | float], float]:
@@ -243,11 +267,7 @@ async def _compare_alternate(
     try:
         await asyncio.shield(spawn)
         await process.wait_healthy(timeout=90)
-        upload_path = audio
-        if HEADS[variant].runtime == "whisper":
-            upload_path = audio.with_suffix(".wav")
-            if not upload_path.is_file():
-                await wait_uninterrupted(asyncio.create_task(asyncio.to_thread(decode_audio, audio, upload_path)))
+        upload_path = audio.with_suffix(".wav") if HEADS[variant].runtime == "whisper" else audio
         async with httpx.AsyncClient(timeout=None, trust_env=False) as client:
             with upload_path.open("rb") as source:
                 response = await client.post(
@@ -302,14 +322,10 @@ async def _run_comparison(
                 await upload.close()
                 results = []
                 audio_seconds = None
-                estimated_seconds = await wait_uninterrupted(asyncio.create_task(asyncio.to_thread(
-                    _estimate_audio_seconds, audio,
-                )))
-                for index, variant in enumerate((a, b)):
+                variants = (a, b)
+                estimated_seconds = await _prepare_pair(audio, variants)
+                for index, variant in enumerate(variants):
                     progress.running(index, variant, metrics.estimate_comparison(variant, audio_seconds or estimated_seconds))
-                    limit = comparison_audio_limit(variant)
-                    if limit is not None and audio_seconds is not None and audio_seconds > limit:
-                        raise _alternate_duration_limit(limit)
                     LOGGER.info("comparison model started variant=%s index=%d", variant, index)
                     if HEADS[variant].runtime != "gigastt":
                         result, duration = await _compare_alternate(settings, audio, variant)
