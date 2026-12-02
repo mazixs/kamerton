@@ -2,6 +2,9 @@ import asyncio
 import hashlib
 import json
 import os
+import shutil
+import struct
+import sys
 from pathlib import Path
 
 import httpx
@@ -410,14 +413,27 @@ async def test_compare_stream_retains_preflight_status_and_reports_late_error(cl
     assert not any(private in response.text + caplog.text + str(failure) for private in (KEY, FILE, "private-transcript"))
 
 
+def stub_decoded_duration(monkeypatch, seconds, expected_limit):
+    def decode(source, wav, limit):
+        assert limit == expected_limit
+        # Эмулируем заголовок собственного выхода ffmpeg, без двухчасового PCM в тестах.
+        bounded_frames = min(int(seconds * 16000), limit * 16000 + 1)
+        wav.write_bytes(AUDIO[:40] + struct.pack("<I", bounded_frames * 2))
+        return [sys.executable, "-c", "pass"]
+
+    monkeypatch.setattr(compare, "decode_command", decode)
+
+
 @pytest.mark.parametrize(("seconds", "complete"), [(3028.3299375, True), (7201, False)])
 async def test_compare_applies_the_v4_limit_to_the_full_recording(client_stopped, monkeypatch, seconds, complete):
     settings = await enable(client_stopped)
     install(settings, "rnnt")
     monkeypatch.setattr(compare, "runtime_available", lambda *_: True)
     monkeypatch.setattr(compare, "is_downloaded", lambda *_: True)
+    stub_decoded_duration(monkeypatch, seconds, 7200)
 
     async def long_recording(*_):
+        assert complete
         return {"variant": "rnnt", "text": "first result", "elapsed": 0.1}, seconds
 
     async def recognize_v4(settings, audio, variant):
@@ -436,8 +452,64 @@ async def test_compare_applies_the_v4_limit_to_the_full_recording(client_stopped
         assert [result["text"] for result in terminal["results"]] == ["first result", "second result"]
     else:
         assert terminal["type"] == "error" and terminal["status"] == 413
-        assert terminal["variant"] == "gigaam_v4_rnnt"
+        assert terminal["variant"] is None and terminal["model_index"] is None
         assert terminal["error"]["code"] == "audio_too_long" and "120" in terminal["error"]["message"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_pair_limit_rejects_before_any_inference_or_metrics(client_stopped, monkeypatch, reverse):
+    settings = await enable(client_stopped)
+    monkeypatch.setattr(compare, "runtime_available", lambda *_: True)
+    monkeypatch.setattr(compare, "is_downloaded", lambda *_: True)
+    stub_decoded_duration(monkeypatch, 1860, 1800)
+    monkeypatch.setattr(compare, "_compare_alternate", lambda *_: pytest.fail("Запустилась модель"))
+    monkeypatch.setattr(client_stopped.app.state.metrics, "record_comparison", lambda *_: pytest.fail("Записан замер"))
+    pair = ("gigaam_v4_rnnt", "parakeet_tdt_v3")
+    a, b = reversed(pair) if reverse else pair
+    response = await submit(client_stopped, a=a, b=b, headers=STREAM_AUTH)
+    frames = [json.loads(line) for line in response.text.splitlines()]
+    assert all(frame["phase"] == "preparing" for frame in frames[:-1])
+    assert frames[-1]["status"] == 413 and frames[-1]["variant"] is None
+    assert frames[-1]["error"]["code"] == "audio_too_long" and "30" in frames[-1]["error"]["message"]
+    assert not list(compare._temp_root(settings).iterdir())
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="Требуется ffmpeg из расширенного образа")
+async def test_preparation_counts_decoded_samples_and_keeps_wav_only_for_whisper(tmp_path, monkeypatch):
+    audio = tmp_path / "audio"
+    wav = audio.with_suffix(".wav")
+    monkeypatch.setattr(compare, "comparison_audio_limit", lambda _: 1)
+    # Заголовок объявляет 10 секунд, в файле ровно одна. Проверяем фактические отсчеты.
+    actual = wav_bytes(1)
+    advertised = wav_bytes(10)
+    audio.write_bytes(advertised[:44] + actual[44:])
+    assert compare._estimate_audio_seconds(audio) == 10
+    assert await compare._prepare_pair(audio, ("rnnt", "gigaam_v4_rnnt")) == 1
+    assert not wav.exists()
+    assert await compare._prepare_pair(audio, ("whisper_tiny", "rnnt")) == 1
+    assert wav.exists()
+    wav.unlink()
+    audio.write_bytes(wav_bytes(1 + 1 / 16000))
+    with pytest.raises(compare.ApiError) as failure:
+        await compare._prepare_pair(audio, ("whisper_tiny", "rnnt"))
+    assert failure.value.code == "audio_too_long"
+
+
+async def test_cancel_preparation_reaps_decoder(client_stopped, monkeypatch, children):
+    settings = await enable(client_stopped)
+    monkeypatch.setattr(compare, "runtime_available", lambda *_: True)
+    monkeypatch.setattr(compare, "is_downloaded", lambda *_: True)
+    monkeypatch.setattr(compare, "decode_command", lambda *_: [sys.executable, "-c", "import time; time.sleep(60)"])
+    request = asyncio.create_task(submit(client_stopped, b="gigaam_v4_rnnt"))
+    try:
+        await wait_for(lambda: bool(children))
+    finally:
+        request.cancel()
+        await asyncio.gather(request, return_exceptions=True)
+    (decoder, _), = children
+    assert decoder.returncode is not None
+    assert not client_stopped.app.state.compare_lock.locked()
+    assert not list(compare._temp_root(settings).iterdir())
 
 
 async def test_compare_stream_disconnect_reaps_current_model_before_releasing_slot(live_client, fake_cli, children):
