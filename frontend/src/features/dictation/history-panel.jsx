@@ -2,23 +2,25 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { CopyButton } from "@/components/copy-button";
 import { Heading, Paragraph } from "@/components/native/layout";
 import { Transcript } from "./transcript";
-import { transcriptDiarizer, transcriptMetadata, transcriptText } from "./history.js";
+import { transcriptDiarizer, transcriptMetadata, transcriptSegments, transcriptText } from "./history.js";
 
 const PAGE_SIZE = 5;
+const TURNS_PER_PAGE = 30;
 const DIARIZER_NAMES = { "nemotron-3": "Nemotron-3 Diarization", "pyannote-titanet": "pyannote 3.0 + TitaNet" };
 
 export function HistoryPanel({ entries, retention, error, page, setPage, t, lang, active }) {
-  const [selectedId, setSelectedId] = useState(null);
+  const [selection, setSelection] = useState(null);
+  const [turnPage, setTurnPage] = useState(0);
   const dialog = useRef(null);
   const title = useRef(null);
-  const opener = useRef(null);
   const total = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
   const current = Math.min(page, total - 1);
   const date = new Intl.DateTimeFormat(lang, { dateStyle: "short", timeStyle: "short" });
-  const selected = entries.find(({ id }) => id === selectedId);
+  const selected = entries.find(({ id }) => id === selection?.id);
   const openId = active ? selected?.id : null;
 
   useLayoutEffect(() => {
@@ -30,12 +32,12 @@ export function HistoryPanel({ entries, retention, error, page, setPage, t, lang
     } else if (!openId && node.open) {
       node.close();
     }
-  }, [openId]);
+  }, [openId, selection]);
 
-  function close() {
-    setSelectedId(null);
-    if (active) opener.current?.focus({ preventScroll: true });
-    opener.current = null;
+  function close(event) {
+    if (event.currentTarget.open) return;
+    if (active) selection?.opener.focus({ preventScroll: true });
+    setSelection(null);
   }
 
   return (
@@ -51,8 +53,8 @@ export function HistoryPanel({ entries, retention, error, page, setPage, t, lang
           return (
             <li key={entry.id} data-id={entry.id}>
               <button type="button" className="history-entry" aria-haspopup="dialog" onClick={(event) => {
-                opener.current = event.currentTarget;
-                setSelectedId(entry.id);
+                setTurnPage(0);
+                setSelection({ id: entry.id, opener: event.currentTarget });
               }}>
                 <span>
                   <strong>{entry.filename}</strong>
@@ -72,7 +74,8 @@ export function HistoryPanel({ entries, retention, error, page, setPage, t, lang
       </nav>
       {createPortal(
         <dialog ref={dialog} id="history-dialog" aria-labelledby="history-dialog-title" onClose={close}>
-          {selected && <HistoryDetail entry={selected} title={title} date={date} t={t} lang={lang} />}
+          {selected && <HistoryDetail entry={selected} title={title} date={date} t={t} lang={lang}
+            page={turnPage} onPage={setTurnPage} />}
         </dialog>,
         document.body,
       )}
@@ -80,7 +83,11 @@ export function HistoryPanel({ entries, retention, error, page, setPage, t, lang
   );
 }
 
-function HistoryDetail({ entry, title, date, t, lang }) {
+function HistoryDetail({ entry, title, date, t, lang, page, onPage }) {
+  const segments = transcriptSegments(entry.result);
+  const total = Math.ceil(segments.length / TURNS_PER_PAGE);
+  const current = Math.min(page, Math.max(0, total - 1));
+  const offset = current * TURNS_PER_PAGE;
   const metadata = transcriptMetadata(entry.result);
   const settings = metadata?.settings ?? {};
   const diarizer = transcriptDiarizer(entry.result);
@@ -119,9 +126,22 @@ function HistoryDetail({ entry, title, date, t, lang }) {
           </dl>
         )}
         <h3>{t("audio.transcript")}</h3>
-        <div className="transcript" id="history-dialog-transcript"><Transcript result={entry.result} t={t} /></div>
+        <div className="transcript" id="history-dialog-transcript">
+          <Transcript result={entry.result} t={t} segments={segments.slice(offset, offset + TURNS_PER_PAGE)} />
+        </div>
       </div>
       <footer className="history-dialog-footer">
+        {total > 1 && <NativeSelect aria-label={t("history.turnPages")} value={current} onChange={(event) => {
+          onPage(Number(event.target.value));
+          event.currentTarget.closest("dialog").scrollTop = 0;
+        }}>
+          {Array.from({ length: total }, (_, index) => (
+            <NativeSelectOption key={index} value={index}>{t("history.turnRange", {
+              first: index * TURNS_PER_PAGE + 1, last: Math.min((index + 1) * TURNS_PER_PAGE, segments.length),
+              total: segments.length,
+            })}</NativeSelectOption>
+          ))}
+        </NativeSelect>}
         {Number.isFinite(entry.result.audio_seconds) && (
           <span className="help">{t("compare.audio", { value: number.format(entry.result.audio_seconds) })}</span>
         )}

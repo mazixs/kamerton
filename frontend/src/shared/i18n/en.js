@@ -208,6 +208,8 @@ export default {
   "history.disabled": "Transcript history is off. You can turn it on in Settings.",
   "history.storageFailed": "Could not update transcript history in this browser.",
   "history.pages": "Transcript history pages",
+  "history.turnPages": "Transcript turns",
+  "history.turnRange": "Turns {first}-{last} of {total}",
   "history.previous": "Previous",
   "history.next": "Next",
   "history.page": "{current} of {total}",

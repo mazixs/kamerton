@@ -146,3 +146,51 @@ async def test_dictation_stages_and_local_paged_history(live_client, engine):
             assert width[0] <= width[1], width
         finally:
             await browser.close()
+
+
+async def test_long_history_pages_copy_and_immediate_reopen(live_client):
+    pw = pytest.importorskip("playwright.async_api")
+    async with pw.async_playwright() as driver:
+        browser = await driver.chromium.launch(channel="chrome")
+        try:
+            page = await browser.new_page(viewport={"width": 390, "height": 844})
+            await page.add_init_script("""(() => {
+                const segments = Array.from({length: 900}, (_, i) => ({
+                    start: i * 2, speaker: 'speaker_' + (i % 2 + 1), text: 'Turn ' + (i + 1)
+                }));
+                localStorage.setItem('kamerton_dictation_history', JSON.stringify([
+                    {id:'long', at:Date.now(), filename:'Conversation.wav', result:{text:'', segments}},
+                    {id:'short', at:Date.now(), filename:'Memo.wav', result:{text:'A short memo'}}
+                ]));
+                Object.defineProperty(navigator, 'clipboard', {value: {
+                    writeText: async text => { window.copiedTranscript = text; }
+                }});
+            })()""")
+            await page.goto(str(live_client.base_url) + "/#dict")
+            first = page.get_by_role("button", name=re.compile("Conversation.wav"))
+            second = page.get_by_role("button", name=re.compile("Memo.wav"))
+            await first.click()
+            dialog = page.locator("#history-dialog")
+            turns = dialog.locator(".transcript li")
+            select = dialog.get_by_role("combobox", name="Transcript turns")
+            await pw.expect(turns).to_have_count(30)
+            await select.select_option(label="Turns 871-900 of 900")
+            await pw.expect(turns.last).to_contain_text("29:58 · Speaker 2")
+            await pw.expect(turns.last).to_contain_text("Turn 900")
+            await dialog.get_by_role("button", name="Copy").click()
+            copied = await page.evaluate("window.copiedTranscript")
+            assert copied.startswith("0:00 · Speaker 1\nTurn 1\n")
+            assert copied.endswith("29:58 · Speaker 2\nTurn 900")
+            assert len(copied.splitlines()) == 1800
+            reopen = """button => { document.querySelector('#history-dialog').close(); button.click() }"""
+            await first.evaluate(reopen)
+            await pw.expect(select).to_have_value("0")
+            await pw.expect(dialog.get_by_role("heading", name="Conversation.wav")).to_be_focused()
+            await second.evaluate(reopen)
+            await pw.expect(dialog.get_by_role("heading", name="Memo.wav")).to_be_focused()
+            await pw.expect(dialog).to_contain_text("A short memo")
+            await page.keyboard.press("Escape")
+            await pw.expect(dialog).to_be_hidden()
+            await pw.expect(second).to_be_focused()
+        finally:
+            await browser.close()
