@@ -294,7 +294,7 @@ Console environment variables are read when the container starts. For a CLI-mana
 | `HOST_PORT` | `8091` | Port on the host |
 | `API_KEY` | empty | If set, `Authorization: Bearer <key>` is required |
 | `ENABLE_MODEL_COMPARE` | `0` | Initial comparison setting when no value is saved in `data/state.json`; requires the owner profile or a non-empty local `API_KEY` |
-| `AUTOSTART` | `1` | Bring up the last model when the container starts |
+| `AUTOSTART` | `1` | Restore the last model on startup. Stopping the engine in the console keeps it stopped across restarts until the next deployment. |
 | `MAX_UPLOAD_MB` | `150` | File size limit; the engine is given the same value, with headroom |
 | `HF_TOKEN` | empty | Not needed: weights come from GitHub Releases |
 | `LOG_LEVEL` | `info` | Log verbosity |
