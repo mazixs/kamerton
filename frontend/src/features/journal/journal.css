@@ -8,7 +8,7 @@
 .journal-filters select {min-inline-size:0; inline-size:100%}
 .journal-filters button[aria-disabled=true] {opacity:.55; cursor:progress}
 #journal-note {margin:0; padding:0 var(--pad) .75rem}
-#journal-note + button {margin:0 var(--pad) .75rem}
+#journal-note + button,.journal-page-picker {margin:0 var(--pad) .75rem}
 .journal-workspace .journal-retention {display:block; margin:.75rem 0 0}
 .journal-day h2 {padding:.6rem var(--pad); margin:0; background:var(--bg); font-size:.875rem; border-block:1px solid var(--line)}
 .journal-day ol {margin:0; padding:0; list-style:none}

@@ -42,3 +42,36 @@ async def test_journal_filters_event_details_error_recovery_and_logs(live_client
             assert not errors
         finally:
             await browser.close()
+
+
+async def test_full_journal_mounts_only_expanded_event_details(live_client):
+    pw = pytest.importorskip("playwright.async_api")
+    journal = live_client.app.state.supervisor.journal
+    operations = [uuid4() for _ in range(200)]
+    for operation in operations:
+        journal.record("deploy.downloading", operation, variant="rnnt")
+    async with pw.async_playwright() as driver:
+        browser = await driver.chromium.launch(channel="chrome")
+        try:
+            page = await browser.new_page(viewport={"width": 390, "height": 844})
+            await page.goto(str(live_client.base_url) + "/#journal")
+            events = page.locator("#journal-events summary")
+            details = page.locator(".journal-entry-details")
+            await pw.expect(events).to_have_count(50)
+            await pw.expect(page.locator("#journal-note")).to_contain_text("200")
+            await pw.expect(details).to_have_count(0)
+            picker = page.get_by_role("combobox", name="Journal pages")
+            await picker.select_option(label="Events 151-200")
+            await events.last.press("Enter")
+            await pw.expect(details).to_have_count(1)
+            await pw.expect(details).to_contain_text(operations[0].hex)
+            await events.last.press("Space")
+            await pw.expect(details).to_have_count(0)
+            await page.get_by_label("Level", exact=True).select_option("error")
+            await pw.expect(events).to_have_count(0)
+            await page.get_by_role("button", name="Clear filters").click()
+            await pw.expect(events).to_have_count(50)
+            await pw.expect(picker).to_have_value("0")
+            await pw.expect(details).to_have_count(0)
+        finally:
+            await browser.close()
