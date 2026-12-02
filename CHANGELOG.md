@@ -12,6 +12,20 @@ at `/api/openapi.json` (`info.version`) read it from there.
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-02
+
+### English
+
+- Stopping the engine in the console keeps it stopped after a service restart. Deploying a model restores the usual autostart behavior.
+- Comparison checks the selected pair's duration limit before inference. Long transcripts retain highlights for small edits, and both results can be read and copied on a phone. After stopping the engine, keyboard focus moves to the next action.
+- Dictation history opens long speaker lists in portions and supports reopening the same entry immediately. The journal loads event details when expanded.
+
+### Русский
+
+- После остановки в консоли движок остается остановленным при перезапуске сервиса. Следующее развертывание модели возвращает обычный автозапуск.
+- Сравнение проверяет предел длительности для обеих моделей перед распознаванием. Небольшие различия подсвечиваются и в длинных расшифровках. Оба результата можно прочитать и скопировать на телефоне. После остановки движка фокус переходит к следующему действию.
+- История открывает длинные списки реплик порциями. Одну запись можно закрыть и сразу открыть снова. Журнал показывает подробности события при раскрытии.
+
 ## [1.8.1] - 2026-12-01
 
 ### English
@@ -311,7 +325,10 @@ fixes, not construction.
 - Licensed under Apache 2.0; the repository history begins with a single commit made
   when the sources were opened.
 
-[Unreleased]: https://github.com/mazixs/kamerton/compare/v1.7.1...HEAD
+[Unreleased]: https://github.com/mazixs/kamerton/compare/v1.8.2...HEAD
+[1.8.2]: https://github.com/mazixs/kamerton/compare/v1.8.1...v1.8.2
+[1.8.1]: https://github.com/mazixs/kamerton/compare/v1.8.0...v1.8.1
+[1.8.0]: https://github.com/mazixs/kamerton/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/mazixs/kamerton/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/mazixs/kamerton/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/mazixs/kamerton/compare/v1.5.0...v1.6.0
