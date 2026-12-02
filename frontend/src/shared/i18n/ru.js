@@ -368,6 +368,8 @@ export default {
   "journal.event.compare.failed": "Ошибка сравнения {variant_a} и {variant_b}",
   "journal.event.compare.cancelled": "Сравнение {variant_a} и {variant_b} отменено",
   "journal.limit": "В памяти хранятся последние 200 событий. После перезапуска консоли история очищается.",
+  "journal.pages": "Страницы журнала",
+  "journal.range": "События {first}-{last}",
   "journal.category": "Категория",
   "journal.level": "Уровень",
   "journal.period": "Период",

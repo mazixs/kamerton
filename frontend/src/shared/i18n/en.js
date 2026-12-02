@@ -368,6 +368,8 @@ export default {
   "journal.event.compare.failed": "Comparison failed for {variant_a} and {variant_b}",
   "journal.event.compare.cancelled": "Comparison canceled for {variant_a} and {variant_b}",
   "journal.limit": "Up to 200 events are kept in memory. Restarting the console clears this history.",
+  "journal.pages": "Journal pages",
+  "journal.range": "Events {first}-{last}",
   "journal.category": "Category",
   "journal.level": "Level",
   "journal.period": "Period",
