@@ -85,6 +85,7 @@ class State:
     updated_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     compare_enabled: bool | None = None
     model_configs: dict[str, EngineConfig] = field(default_factory=dict)
+    manually_stopped: bool = False
 
 
 class StateFile:
@@ -100,6 +101,10 @@ class StateFile:
             return State()
         status = raw.get("status")
         compare = raw.get("compare_enabled")
+        # Older state files only distinguished an explicit stop by its detail.
+        manually_stopped = raw.get(
+            "manually_stopped", status == "stopped" and raw.get("detail") == "Движок остановлен",
+        )
         profiles = raw.get("model_configs")
         model_configs = {
             variant: config for variant, value in (profiles.items() if isinstance(profiles, dict) else ())
@@ -113,6 +118,7 @@ class StateFile:
             updated_at=str(raw.get("updated_at") or datetime.now(UTC).isoformat()),
             compare_enabled=compare if isinstance(compare, bool) else None,
             model_configs=model_configs,
+            manually_stopped=manually_stopped is True,
         )
 
     def save(self, state: State) -> None:
@@ -125,6 +131,7 @@ class StateFile:
             "last_good": state.last_good.to_dict() if state.last_good else None,
             "updated_at": state.updated_at,
             "compare_enabled": state.compare_enabled,
+            "manually_stopped": state.manually_stopped,
             "model_configs": {variant: cfg.to_dict() for variant, cfg in state.model_configs.items()},
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)

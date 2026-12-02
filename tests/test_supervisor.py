@@ -87,6 +87,54 @@ async def test_restore_uses_valid_config_if_other_is_damaged(console_settings, b
         await supervisor.shutdown()
 
 
+async def test_manual_stop_survives_restart_until_next_deployment(console_settings, bus):
+    profile = cfg(variant="e2e_rnnt", pool_size=2)
+    original = Supervisor(console_settings, bus)
+    try:
+        await original.deploy(profile)
+        await original.stop_engine()
+    finally:
+        await original.shutdown()
+
+    restarted = Supervisor(console_settings, bus)
+    try:
+        await restarted.restore_on_boot()
+        assert restarted.detail_code == "idle.stopped"
+        assert restarted.current is None
+        assert restarted.default_config() == profile
+        await restarted.deploy(profile)
+        assert restarted.current == profile
+    finally:
+        await restarted.shutdown()
+
+    restored = Supervisor(console_settings, bus)
+    try:
+        await restored.restore_on_boot()
+        assert restored.status == "ready" and restored.current == profile
+    finally:
+        await restored.shutdown()
+
+
+@pytest.mark.parametrize(("detail", "expect_stop"), [
+    ("Движок остановлен", True),
+    ("Автозапуск отключён (AUTOSTART=0)", False),
+])
+async def test_upgrade_recognizes_only_explicit_legacy_stop(console_settings, bus, detail, expect_stop):
+    profile = cfg()
+    console_settings.state_path.parent.mkdir(parents=True)
+    console_settings.state_path.write_text(json.dumps({
+        "status": "stopped", "detail": detail, "last_good": profile.to_dict(),
+    }), encoding="utf-8")
+    sup = Supervisor(console_settings, bus)
+    try:
+        await sup.restore_on_boot()
+        assert sup.default_config() == profile
+        assert sup.status == ("stopped" if expect_stop else "ready")
+        assert sup.state_file.load().manually_stopped is expect_stop
+    finally:
+        await sup.shutdown()
+
+
 async def test_deploy_publishes_status_events(supervisor, bus):
     stream = bus.subscribe()
     await supervisor.deploy(cfg())

@@ -54,6 +54,7 @@ class Supervisor:
         self._detail_params: dict[str, Any] = {}
         self._desired = self._fit_stored_config(stored.desired)
         self._last_good = self._fit_stored_config(stored.last_good)
+        self._manually_stopped = stored.manually_stopped
         self._model_configs = {variant: config.fit_window_concurrency() for variant, config in stored.model_configs.items()}
         if self._last_good is not None:
             self._model_configs.setdefault(self._last_good.variant, self._last_good)
@@ -290,6 +291,7 @@ class Supervisor:
             desired=self._desired,
             last_good=self._last_good,
             compare_enabled=compare_enabled,
+            manually_stopped=self._manually_stopped,
             model_configs=self._model_configs,
         ))
 
@@ -387,6 +389,7 @@ class Supervisor:
     async def deploy(self, cfg: EngineConfig, startup_timeout: float = STARTUP_TIMEOUT) -> None:
         async with self._exclusive_engine():
             await self._cancel_comparison()
+            self._manually_stopped = False
             await self._deploy_locked(cfg, startup_timeout)
 
     async def _deploy_locked(self, cfg: EngineConfig, startup_timeout: float) -> None:
@@ -655,6 +658,9 @@ class Supervisor:
 
     async def restore_on_boot(self) -> None:
         self._warn_about_env_divergence()
+        if self._manually_stopped:
+            self._set_status("stopped", "Движок остановлен", "idle.stopped")
+            return
         if not self.settings.autostart:
             self._set_status("stopped", "Автозапуск отключён (AUTOSTART=0)", "idle.autostart_off")
             return
@@ -713,6 +719,7 @@ class Supervisor:
                 running = self.current or interrupted
                 await self.process.stop()
                 self._request_model = None
+                self._manually_stopped = True
                 self._set_status("stopped", "Движок остановлен", "idle.stopped")
                 self.journal.record("idle.stopped", uuid4(), variant=running.variant if running else None)
         finally:
