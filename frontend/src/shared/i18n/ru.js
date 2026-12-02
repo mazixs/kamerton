@@ -208,6 +208,8 @@ export default {
   "history.disabled": "История выключена. Ее можно включить в настройках.",
   "history.storageFailed": "Не удалось обновить историю в этом браузере.",
   "history.pages": "Страницы истории расшифровок",
+  "history.turnPages": "Реплики расшифровки",
+  "history.turnRange": "Реплики {first}-{last} из {total}",
   "history.previous": "Назад",
   "history.next": "Дальше",
   "history.page": "{current} из {total}",

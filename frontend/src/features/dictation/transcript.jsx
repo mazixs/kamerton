@@ -1,8 +1,7 @@
 import { Layout, Paragraph } from "@/components/native/layout";
 import { speakerLabel, transcriptSegments } from "./history.js";
 
-export function Transcript({ result, t }) {
-  const segments = transcriptSegments(result);
+export function Transcript({ result, t, segments = transcriptSegments(result) }) {
   if (!segments.length) return result?.text || t("test.empty");
   return (
     <ol>
