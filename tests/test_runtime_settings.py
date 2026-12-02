@@ -60,7 +60,7 @@ def test_parakeet_vad_segment_length_reaches_the_inference_call(monkeypatch, tmp
 async def test_worker_uses_nemotron_language_unless_request_overrides_it(console_settings, monkeypatch):
     languages = []
     engine = SimpleNamespace(default_language="ru", recognize=lambda _, lang: languages.append(lang) or {"text": "speech"})
-    monkeypatch.setattr("console.parakeet_worker.decode_audio", lambda *_: 1.0)
+    monkeypatch.setattr("console.parakeet_worker.decode_audio", lambda *_, **__: 1.0)
     app = create_worker(engine, console_settings)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://worker") as client:
         for fields in ({}, {"language": "en"}, {"language": "auto"}):

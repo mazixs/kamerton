@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from . import owner_access
-from .audio_decode import whisper_audio
+from .audio_decode import comparison_audio_limit, whisper_audio
 from .auth import require_api_key
 from .catalog import DEFAULT_LANG, HEADS, LANGS, PUBLIC_MODEL_ID, is_downloaded, openai_model_id, pick
 from .diarization import (
@@ -240,6 +240,7 @@ async def models(request: Request, lang: str = DEFAULT_LANG) -> dict[str, Any]:
                 "languages": list(head.languages),
                 "native_punctuation": head.native_punctuation,
                 "runtime": head.runtime,
+                "comparison_max_seconds": comparison_audio_limit(head.id),
                 "size_mb": head.size_mb,
                 "installed_bytes": model_bytes(head.id, settings.model_dir),
                 "badge": pick(head.badge, lang),

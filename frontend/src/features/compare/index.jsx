@@ -38,6 +38,8 @@ export function Compare({ active }) {
   const changing = ["downloading", "starting"].includes(status?.status);
   const available = enabled && catalog === "ready" && Boolean(second) && !changing;
   const alternate = [first, second].some((head) => head && head.runtime !== "gigastt");
+  const durationLimit = Math.min(first?.comparison_max_seconds ?? Infinity, second?.comparison_max_seconds ?? Infinity);
+  const hasDurationLimit = Number.isFinite(durationLimit);
   const engine = status?.engine;
   const stopFirst = Boolean(engine?.running && (status?.compare_single_engine || alternate ||
     (engine.runtime && engine.runtime !== "gigastt")));
@@ -207,7 +209,7 @@ export function Compare({ active }) {
           <Heading level={2} id="compare-stop-title">{t("compare.stopTitle")}</Heading>
           <p id="compare-stop-note">{t("compare.stopNote")}</p>
           <form method="dialog" className="compare-stop-actions">
-            <Button type="submit" variant="outline" autoFocus>{t("keys.cancel")}</Button>
+            <Button type="submit" variant="outline" autoFocus>{t("compare.stopCancel")}</Button>
             <Button type="submit" variant="destructive" onClick={stop}>{t("btn.stop")}</Button>
           </form>
         </dialog>, document.body,
@@ -227,13 +229,15 @@ export function Compare({ active }) {
           <label className={cn("filepick", !file && "primary")} id="compare-picker">
             <span id="compare-pick-label">{t(file ? "compare.change" : "btn.file")}</span>
             <Input id="compare-file" type="file" accept="audio/*,.wav,.webm,.opus,.mp3,.ogg,.flac,.m4a" disabled={busy}
-              aria-labelledby="compare-pick-label" onChange={chooseFile} required />
+              aria-labelledby="compare-pick-label" aria-describedby={hasDurationLimit ? "compare-duration" : undefined}
+              onChange={chooseFile} required />
           </label>
           <span className="filename" id="compare-name">{file?.name || t("compare.noFile")}</span>
           <Button ref={submit} type="submit" id="btn-compare" disabled={!available || busy || stopping || !file || stopFirst}>
             {t("compare.run")}
           </Button>
         </Layout>
+        {hasDurationLimit && <p id="compare-duration" className="help">{t("compare.alternateDuration", { minutes: durationLimit / 60 })}</p>}
       </form>
       <ComparisonProgress progress={progress} busy={busy} outcome={outcome} error={error} summary={stage} cancel={cancel} t={t} lang={lang} />
       <Layout id="compare-results" variant="panelgrid">

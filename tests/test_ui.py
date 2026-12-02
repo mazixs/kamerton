@@ -687,15 +687,23 @@ async def test_compare_requires_explicit_stop_for_mixed_models(chrome_page, live
     await page.add_init_script("localStorage.setItem('stt_console_key', 'ui-compare-test')")
     await page.route("**/api/models?*", lambda route: route.fulfill(json={"heads": [
         {"id": "rnnt", "runtime": "gigastt", "downloaded": True, "title": "GigaAM v3 RNN-T"},
-        {"id": "gigaam_v4_rnnt", "runtime": "gigaam_v4", "downloaded": True, "title": "GigaAM v4 RNN-T"},
+        {"id": "gigaam_v4_rnnt", "runtime": "gigaam_v4", "downloaded": True, "title": "GigaAM v4 RNN-T", "comparison_max_seconds": 7200},
+        {"id": "parakeet_tdt_v3", "runtime": "parakeet", "downloaded": True, "title": "Parakeet", "comparison_max_seconds": 1800},
     ]}))
     await page.goto(str(live_client.base_url) + "/#compare")
     await expect(page.locator("#compare-stop")).to_be_visible()
+    await expect(page.get_by_text("This pair can compare recordings up to 120 minutes long.")).to_be_visible()
+    await expect(page.locator("#compare-file")).to_have_attribute("aria-describedby", "compare-duration")
+    await page.locator("#model-b").select_option("parakeet_tdt_v3")
+    await expect(page.locator("#compare-duration")).to_contain_text("up to 30 minutes")
+    await page.locator("#model-b").select_option("gigaam_v4_rnnt")
     await page.locator("#compare-file").set_input_files({"name": "comparison.wav", "mimeType": "audio/wav", "buffer": wav_bytes()})
     await expect(page.locator("#btn-compare")).to_be_disabled()
     await page.locator("#compare-stop").click()
     dialog = page.get_by_role("dialog", name="Stop the working engine?")
     await expect(dialog).to_contain_text("API transcription will be unavailable")
+    await expect(dialog.get_by_role("button", name="Cancel", exact=True)).to_be_focused()
+    await expect(dialog.get_by_role("button", name="Keep key")).to_have_count(0)
     await page.keyboard.press("Escape")
     await expect(dialog).to_be_hidden()
     assert supervisor.process.is_running

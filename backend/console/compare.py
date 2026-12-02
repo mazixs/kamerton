@@ -26,7 +26,7 @@ from starlette.datastructures import FormData, UploadFile
 from starlette.exceptions import HTTPException
 from starlette.types import Message, Receive, Scope, Send
 
-from .audio_decode import decode_audio
+from .audio_decode import comparison_audio_limit, decode_audio
 from .auth import require_api_key
 from .catalog import HEADS, head_directory, is_downloaded
 from .engine import (
@@ -237,7 +237,7 @@ async def _compare_alternate(
 ) -> tuple[dict[str, str | float], float]:
     process = EngineProcess(settings, on_exit=lambda code: LOGGER.warning(
         "comparison worker exited variant=%s exit_code=%d", variant, code,
-    ))
+    ), comparison_dir=audio.parent)
     started = time.perf_counter()
     spawn = asyncio.create_task(process.start(EngineConfig(variant=variant)))
     try:
@@ -258,6 +258,13 @@ async def _compare_alternate(
             if response.status_code == 400:
                 raise ApiError(400, "Движок не смог прочитать аудиофайл.", "invalid_audio")
             if response.status_code == 413:
+                try:
+                    error = response.json().get("error")
+                except (ValueError, AttributeError):
+                    error = None
+                limit = comparison_audio_limit(variant)
+                if limit is not None and isinstance(error, dict) and error.get("code") == "audio_too_long":
+                    raise _alternate_duration_limit(limit)
                 raise ApiError(413, "Файл превышает лимит движка.", "compare_audio_limit")
             response.raise_for_status()
             body = response.json()
@@ -272,6 +279,11 @@ async def _compare_alternate(
                 await wait_uninterrupted(spawn)
         finally:
             await process.stop(timeout=3)
+
+
+def _alternate_duration_limit(limit: int) -> ApiError:
+    return ApiError(413, f"Длительность записи превышает допустимый предел ({limit // 60} мин). "
+                    "Выберите более короткий фрагмент.", "audio_too_long")
 
 
 async def _run_comparison(
@@ -295,6 +307,9 @@ async def _run_comparison(
                 )))
                 for index, variant in enumerate((a, b)):
                     progress.running(index, variant, metrics.estimate_comparison(variant, audio_seconds or estimated_seconds))
+                    limit = comparison_audio_limit(variant)
+                    if limit is not None and audio_seconds is not None and audio_seconds > limit:
+                        raise _alternate_duration_limit(limit)
                     LOGGER.info("comparison model started variant=%s index=%d", variant, index)
                     if HEADS[variant].runtime != "gigastt":
                         result, duration = await _compare_alternate(settings, audio, variant)
